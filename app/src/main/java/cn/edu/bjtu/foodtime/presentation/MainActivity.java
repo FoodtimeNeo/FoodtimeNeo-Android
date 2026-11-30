@@ -845,7 +845,7 @@ public class MainActivity extends Activity {
   /** Rebuild only the page body after a background refresh, keeping the shell and scroll view stable. */
   private void refreshPage() {
     if(!displayedLocation.equals(location())) { renderContent(); return; }
-    if(isChatRoute() || isCommunityDetailRoute()) buildHeader();
+    if(isChatRoute() || isCommunityDetailRoute() || isDishDetailRoute()) buildHeader();
     if(displayedActor.equals(actor())&&contentRefresh!=null) {
       contentRefresh.run();
       startupReady();
@@ -855,7 +855,7 @@ public class MainActivity extends Activity {
     rememberScroll();
     contentRefresh=null;
     communityCommentsRefresh=null;
-    if(isCommunityDetailRoute() && chatBar!=null) chatBar.removeAllViews();
+    if((isCommunityDetailRoute() || isDishDetailRoute()) && chatBar!=null) chatBar.removeAllViews();
     content.removeAllViews();
     displayedActor=actor();contentReady=true;
     renderPage(false);
@@ -889,7 +889,7 @@ public class MainActivity extends Activity {
 
   private void renderPage(boolean firstPaint) {
     try {
-      if (stacks.get(tab).size() > 1 && !LoadingScreen.catalog(route()) && !isCommunityDetailRoute())
+      if (stacks.get(tab).size() > 1 && !LoadingScreen.catalog(route()) && !isCommunityDetailRoute() && !isDishDetailRoute())
         Ui.decorateSubpage(content, route().kind().hashCode());
       Screen s = screens.get(route().kind());
       if (s == null) content.addView(Ui.title(this, tab.equals("profile") ? "我的" : tab.equals("dashboard") ? "数据" : tab.equals("admin") ? "管理" : tab.equals("community") ? "社区" : "食堂", 30));
@@ -979,7 +979,10 @@ public class MainActivity extends Activity {
         var stall = repo != null ? repo.stall(route.id()) : null;
         yield stall != null && !stall.name().isBlank() ? stall.name() : "档口菜品";
       }
-      case "detail" -> "菜品详情";
+      case "detail" -> {
+        var dish = repo != null ? repo.dish(route.id()) : null;
+        yield dish != null && !dish.name().isBlank() ? dish.name() : "菜品详情";
+      }
       case "price-history" -> "价格变化";
       case "dish-search" -> "搜索";
       case "favorite-dishes" -> "想吃清单";
@@ -1097,6 +1100,7 @@ public class MainActivity extends Activity {
   private void shell(boolean navigation) {
     boolean chat=isChatRoute();
     boolean post=isCommunityDetailRoute();
+    boolean dish=isDishDetailRoute();
     root = Ui.col(this);
     root.setBackgroundColor(Design.BAR);
     root.setOnApplyWindowInsetsListener(
@@ -1138,7 +1142,7 @@ public class MainActivity extends Activity {
       scroll.setFillViewport(true);
       content = Ui.col(this);
       content.setBackgroundColor(Design.PAPER);
-      if (chat || post) content.setPadding(0, 0, 0, 0);
+      if (chat || post || dish) content.setPadding(0, 0, 0, 0);
       else content.setPadding(Ui.dp(this, 14), Ui.dp(this, 24), Ui.dp(this, 14), Ui.dp(this, 24));
       scroll.addView(content);
       boolean quickEntry=navigation&&tab.equals("dining")&&route().kind().equals("dining")
@@ -1156,12 +1160,12 @@ public class MainActivity extends Activity {
         folderFrame.addView(folderRefresh,new FrameLayout.LayoutParams(Ui.dp(this,36),Ui.dp(this,36),Gravity.TOP|Gravity.CENTER_HORIZONTAL));root.addView(folderFrame,new LinearLayout.LayoutParams(-1,0,1));
       }else root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     }
-    if (chat || post) {
+    if (chat || post || dish) {
       chatBar = Ui.col(this);
       chatBar.setBackgroundColor(Design.PAPER);
       root.addView(chatBar, new LinearLayout.LayoutParams(-1, -2));
     } else chatBar = null;
-    if (navigation && !chat && !post) {
+    if (navigation && !chat && !post && !dish) {
       View navRule = new View(this);
       navRule.setBackgroundColor(Design.BORDER);
       root.addView(navRule, new LinearLayout.LayoutParams(-1, Ui.dp(this, 1)));
@@ -1193,6 +1197,10 @@ public class MainActivity extends Activity {
 
   private boolean isCommunityDetailRoute() {
     return route()!=null && "community-detail".equals(route().kind()) && repo!=null && repo.currentUser()!=null;
+  }
+
+  private boolean isDishDetailRoute() {
+    return route()!=null && "detail".equals(route().kind()) && repo!=null && repo.currentUser()!=null;
   }
 
   private void addTab(LinearLayout nav, String label, String key) {
