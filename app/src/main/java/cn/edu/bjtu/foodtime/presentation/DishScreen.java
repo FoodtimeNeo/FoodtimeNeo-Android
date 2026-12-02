@@ -63,11 +63,9 @@ final class DishScreen {
     Stall s = a.repo.stall(d.stallId());
     Hall h = s == null ? null : a.repo.hall(s.diningHallId());
     String location = (h == null ? "" : h.name()) + (h != null && s != null ? " · " : "") + (s == null ? "" : s.name());
-    List<Photo> photos = a.repo.photos(d.id());
-
-    // 1. Edge-to-edge hero media (matches Web Mobile DishDetailView 1:1)
-    FrameLayout photo = detailPhoto(a, d, photos);
-    page.addView(photo, new LinearLayout.LayoutParams(-1, -2));
+    // Paint the verified dish while the gallery and the review section load separately.
+    FrameLayout media = new FrameLayout(a);
+    page.addView(media, new LinearLayout.LayoutParams(-1, -2));
     View heroRule = new View(a);
     heroRule.setBackgroundColor(Design.BORDER);
     page.addView(heroRule, new LinearLayout.LayoutParams(-1, Ui.dp(a, 1)));
@@ -77,21 +75,10 @@ final class DishScreen {
     info.setPadding(Ui.dp(a, 16), Ui.dp(a, 16), Ui.dp(a, 16), Ui.dp(a, 18));
     CatalogQuickActions.show(a, info, "dishes", d.id());
 
-    if (!photos.isEmpty()) {
-      LinearLayout galleryStrip = Ui.row(a);
-      galleryStrip.setGravity(Gravity.END);
-      TextView album = Ui.text(a, "📷 查看图册 (" + photos.size() + ") ›", 12, Design.MUTED);
-      album.setTypeface(Design.body(), android.graphics.Typeface.BOLD);
-      album.setContentDescription("查看菜品图册");
-      album.setPadding(Ui.dp(a, 10), Ui.dp(a, 5), Ui.dp(a, 10), Ui.dp(a, 5));
-      album.setBackground(Ui.ripple(a, Design.ALT, Design.BORDER, 999));
-      album.setClickable(true);
-      album.setFocusable(true);
-      album.setOnClickListener(v -> a.go("gallery", d.id()));
-      galleryStrip.addView(album);
-      info.addView(galleryStrip, new LinearLayout.LayoutParams(-1, -2));
-      Ui.gap(info, 8);
-    }
+    LinearLayout galleryStrip = Ui.row(a);
+    galleryStrip.setGravity(Gravity.END);
+    galleryStrip.setVisibility(View.GONE);
+    info.addView(galleryStrip, new LinearLayout.LayoutParams(-1, -2));
 
     TextView titleView = Ui.title(a, d.name(), 26);
     info.addView(titleView);
@@ -211,8 +198,6 @@ final class DishScreen {
       scoreValue.setTextColor(summary.averageScore() == null ? Design.MUTED : Design.RED);
       scoreCount.setText(summary.reviewCount() + " 条评价");
     };
-    paintRating.run();
-
     // 3. Divider & Reviews section
     View sectionRule = new View(a);
     sectionRule.setBackgroundColor(Design.BORDER);
@@ -222,11 +207,47 @@ final class DishScreen {
     reviewsBox.setPadding(Ui.dp(a, 16), Ui.dp(a, 18), Ui.dp(a, 16), Ui.dp(a, 24));
     reviewsBox.addView(Ui.title(a, "同学真实点评", 21));
     Ui.gap(reviewsBox, 10);
-    new DishReviewSection(a, reviewsBox, d.id(), paintRating);
+    DishReviewSection reviews = new DishReviewSection(a, reviewsBox, d.id(), paintRating);
     page.addView(reviewsBox, new LinearLayout.LayoutParams(-1, -2));
 
     // 4. Pinned sticky bottom action bar (传实拍 | 想吃 | 写点评)
     a.setDetailBottomBar(detailBottomBar(a, d, canWrite));
+    loadDetailGallery(a, d, media, galleryStrip);
+    reviews.loadInitial();
+  }
+
+  private static void loadDetailGallery(MainActivity a, Dish dish, FrameLayout media,
+      LinearLayout galleryStrip) {
+    LinearLayout state = Ui.col(a);
+    state.setGravity(Gravity.CENTER);
+    state.setMinimumHeight(Ui.dp(a, 224));
+    state.setBackgroundColor(Design.ALT);
+    TextView retry = Ui.button(a, "正在加载图册…", false, () -> {});
+    TextView error = Ui.text(a, "", 13, Design.RED);
+    Ui.observeError(error);
+    state.addView(retry);
+    state.addView(error);
+    media.addView(state, new FrameLayout.LayoutParams(-1, -2));
+    Runnable load = () -> {
+      retry.setText("正在加载图册…");
+      a.readCatalog("dish-detail-gallery:"+dish.id(), retry, error, () -> a.repo.loadDishGallery(dish.id()), () -> {
+        List<Photo> photos = a.repo.photos(dish.id());
+        media.removeAllViews();
+        media.addView(detailPhoto(a, dish, photos), new FrameLayout.LayoutParams(-1, -2));
+        if (photos.isEmpty()) return;
+        TextView album = Ui.text(a, "📷 查看图册 (" + photos.size() + ") ›", 12, Design.MUTED);
+        album.setTypeface(Design.body(), android.graphics.Typeface.BOLD);
+        album.setContentDescription("查看菜品图册");
+        album.setPadding(Ui.dp(a, 10), Ui.dp(a, 5), Ui.dp(a, 10), Ui.dp(a, 5));
+        album.setBackground(Ui.ripple(a, Design.ALT, Design.BORDER, 999));
+        album.setFocusable(true);
+        album.setOnClickListener(v -> a.go("gallery", dish.id()));
+        galleryStrip.addView(album);
+        galleryStrip.setVisibility(View.VISIBLE);
+      }, () -> retry.setText("重新加载图册"));
+    };
+    retry.setOnClickListener(v -> load.run());
+    load.run();
   }
 
   private static LinearLayout detailBottomBar(MainActivity a, Dish d, boolean canWrite) {

@@ -18,6 +18,8 @@ public interface FoodtimeRepository extends AuthRepository, CatalogRepository, V
   }
   /** Public dish comments are fetched one page at a time, on the worker. */
   default void loadDishReviews(String dishId) { refresh(new ContentRequest(ContentRequest.Query.DISH_DETAIL,dishId)); }
+  /** Refresh the gallery for an already opened dish, on the worker. */
+  default void loadDishGallery(String dishId) { refresh(new ContentRequest(ContentRequest.Query.DISH_IMAGES,dishId)); }
   default void loadMoreDishReviews(String dishId) { throw new UnsupportedOperationException(); }
   default byte[] loadImage(String reference) { throw new UnsupportedOperationException(); }
   default ImageResource loadImageResource(String reference) { return new ImageResource(loadImage(reference),false,0,""); }

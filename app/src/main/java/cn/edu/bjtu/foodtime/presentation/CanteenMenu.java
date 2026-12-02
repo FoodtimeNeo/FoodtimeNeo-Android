@@ -18,18 +18,25 @@ final class CanteenMenu {
   private final ArrayDeque<Stall> queue=new ArrayDeque<>();
   private final String key, requestKey="hall-menu:"+UUID.randomUUID();
   private String selected="", requested="";
-  private int inFlight;
-  private final int savedOffset;
-  private boolean restored;
+  private int inFlight, requestedOffset;
+  private boolean restoring, restoreScheduled;
   private boolean detached;
 
   CanteenMenu(MainActivity activity,LinearLayout page,List<Stall> stalls) {
-    this.activity=activity;this.stalls=List.copyOf(stalls);key=activity.draftKey("menu-scroll");savedOffset=activity.drafts.getInt(key,0);
+    this.activity=activity;this.stalls=List.copyOf(stalls);
+    User user=activity.repo.currentUser();
+    key=activity.draftKey("menu-position:"+user.id()+":"+user.role());
     host=Ui.row(activity);host.setTag("canteen-menu");host.setGravity(Gravity.TOP);
     navigation=viewport(activity);navigation.setTag("canteen-menu-rail");navigation.setBackgroundColor(Design.ALT);
     rail=Ui.col(activity);navigation.addView(rail);host.addView(navigation,new LinearLayout.LayoutParams(Ui.dp(activity,92),-1));
     dishes=viewport(activity);dishes.setTag("canteen-menu-dishes");sections=Ui.col(activity);dishes.addView(sections);host.addView(dishes,new LinearLayout.LayoutParams(0,-1,1));
-    dishes.setOnTouchListener((v,event)->{if(event.getActionMasked()==MotionEvent.ACTION_DOWN||event.getActionMasked()==MotionEvent.ACTION_MOVE){requested="";restored=true;}return false;});
+    dishes.setOnTouchListener((v,event)->{
+      if(event.getActionMasked()==MotionEvent.ACTION_DOWN||event.getActionMasked()==MotionEvent.ACTION_MOVE){
+        requested="";
+        restoring=false;
+      }
+      return false;
+    });
     for(Stall stall:stalls){
       TextView tab=Ui.button(activity,stall.name(),false,()->select(stall.id(),true));tab.setTag("menu-stall:"+stall.id());tab.setTextSize(14);tab.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);tab.setMinHeight(Ui.dp(activity,60));tab.setPadding(Ui.dp(activity,10),Ui.dp(activity,14),Ui.dp(activity,8),Ui.dp(activity,14));tab.setBackground(Ui.ripple(activity,Design.ALT,0,0));
       rail.addView(tab,new LinearLayout.LayoutParams(-1,-2));buttons.put(stall.id(),tab);
@@ -38,10 +45,17 @@ final class CanteenMenu {
     }
     page.addView(host,new LinearLayout.LayoutParams(-1,Ui.dp(activity,540)));
     host.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){detached=false;}public void onViewDetachedFromWindow(View v){detached=true;queue.clear();}});
-    dishes.setOnScrollChangeListener((v,x,y,oldX,oldY)->{activity.drafts.putInt(key,y);follow();});
+    dishes.setOnScrollChangeListener((v,x,y,oldX,oldY)->follow());
+    String savedStall=activity.drafts.getString(key,"");
+    if(groups.containsKey(savedStall)){
+      requested=savedStall;
+      requestedOffset=activity.drafts.getInt(key+":offset",0);
+      restoring=true;
+      prioritize(savedStall);
+    }
     host.post(()->{
       if(activity.scroll!=null&&activity.scroll.getHeight()>0){host.getLayoutParams().height=Math.max(Ui.dp(activity,300),activity.scroll.getHeight()-Ui.dp(activity,8));host.requestLayout();}
-      if(!stalls.isEmpty())highlight(stalls.get(0).id());
+      if(!stalls.isEmpty())highlight(restoring?requested:stalls.get(0).id());
       pump();
     });
   }
@@ -90,7 +104,8 @@ final class CanteenMenu {
       },()->{
         inFlight--;loading.remove(stall.id());
         group.post(()->{if(detached)return;if(!loaded.contains(stall.id())){group.removeAllViews();header(group,stall);group.addView(error);TextView retry=Ui.button(activity,"重试",false,()->{group.removeAllViews();header(group,stall);placeholder(group,"加载中…");queue.addFirst(stall);pump();});group.addView(retry);}
-          pump();if(queue.isEmpty()&&inFlight==0){if(!restored&&requested.isBlank()){restored=true;dishes.scrollTo(0,savedOffset);}restoreRequested();}
+          pump();
+          restoreRequested();
         });
       });
     }
@@ -127,7 +142,12 @@ final class CanteenMenu {
     TextView priceView=Ui.text(activity,rawPrice,16,Design.RED);
     priceView.setText(styledPrice(rawPrice));
     copy.addView(priceView);row.addView(copy,lp);
-    row.setTag("menu-dish:"+dish.id());row.setFocusable(true);row.setClickable(true);row.setContentDescription(dish.name()+"，"+rawPrice);row.setOnClickListener(v->activity.go("detail",dish.id()));group.addView(row);
+    row.setTag("menu-dish:"+dish.id());row.setFocusable(true);row.setClickable(true);row.setContentDescription(dish.name()+"，"+rawPrice);
+    row.setOnClickListener(v->{
+      remember(dish.stallId());
+      activity.go("detail",dish.id());
+    });
+    group.addView(row);
     View line=new View(activity);line.setBackgroundColor(Design.BORDER);group.addView(line,new LinearLayout.LayoutParams(-1,Ui.dp(activity,1)));
   }
   private static CharSequence styledPrice(String raw){
@@ -143,16 +163,55 @@ final class CanteenMenu {
     return sb;
   }
   private void select(String id,boolean smooth){
-    requested=id;highlight(id);LinearLayout target=groups.get(id);if(target==null)return;
+    requested=queue.isEmpty()&&inFlight==0?"":id;
+    requestedOffset=0;restoring=false;
+    highlight(id);LinearLayout target=groups.get(id);if(target==null)return;
+    activity.drafts.putString(key,id);
+    activity.drafts.putInt(key+":offset",0);
     if(smooth)dishes.smoothScrollTo(0,target.getTop());else dishes.scrollTo(0,target.getTop());
-    for(Stall stall:stalls)if(stall.id().equals(id)&&!loaded.contains(id)&&!loading.contains(id)){queue.remove(stall);queue.addFirst(stall);pump();}
+    prioritize(id);
+    pump();
   }
-  private void restoreRequested(){if(!requested.isBlank())sections.post(()->{if(!detached){LinearLayout target=groups.get(requested);if(target!=null)dishes.scrollTo(0,target.getTop());}});}
+  private void prioritize(String id){
+    for(Stall stall:stalls){
+      if(stall.id().equals(id)&&queue.remove(stall)){
+        queue.addFirst(stall);
+        return;
+      }
+    }
+  }
+  private void remember(String id){
+    LinearLayout group=groups.get(id);
+    if(group==null)return;
+    activity.drafts.putString(key,id);
+    activity.drafts.putInt(key+":offset",Math.max(0,dishes.getScrollY()-group.getTop()));
+  }
+  private void restoreRequested(){
+    if(requested.isBlank()||restoreScheduled||detached)return;
+    restoreScheduled=true;
+    ViewTreeObserver observer=sections.getViewTreeObserver();
+    observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+      @Override public boolean onPreDraw(){
+        if(observer.isAlive())observer.removeOnPreDrawListener(this);
+        restoreScheduled=false;
+        LinearLayout target=groups.get(requested);
+        if(detached||target==null)return true;
+        boolean finished=queue.isEmpty()&&inFlight==0;
+        if(!restoring||loaded.contains(requested)||finished){
+          int offset=loaded.contains(requested)?Math.min(requestedOffset,Math.max(0,target.getHeight()-1)):0;
+          dishes.scrollTo(0,target.getTop()+offset);
+        }
+        if(finished){requested="";restoring=false;}
+        return true;
+      }
+    });
+  }
   private void follow(){
-    if(stalls.isEmpty())return;
+    if(stalls.isEmpty()||!requested.isBlank())return;
     String id=stalls.get(0).id();for(Stall stall:stalls)if(groups.get(stall.id()).getTop()<=dishes.getScrollY()+Ui.dp(activity,24))id=stall.id();
     if(sections.getHeight()>dishes.getHeight()&&dishes.getScrollY()+dishes.getHeight()>=sections.getHeight()-2)id=stalls.get(stalls.size()-1).id();
     highlight(id);
+    remember(id);
   }
   private android.graphics.drawable.Drawable activeRailBackground(){
     android.graphics.drawable.GradientDrawable bg=Ui.shape(activity,Design.PAPER,0,0);
