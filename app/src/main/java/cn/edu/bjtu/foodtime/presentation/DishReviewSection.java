@@ -24,8 +24,9 @@ final class DishReviewSection {
     ReviewActionRow actions=new ReviewActionRow(a);parent.addView(actions);
     refresh=ReviewActions.button(a,"刷新评论",() -> load(false));actions.addView(refresh);
     more=ReviewActions.button(a,"加载更多评论",() -> load(true));actions.addView(more);
-    paint(true);
+    more.setVisibility(View.GONE);
   }
+  void loadInitial() { load(false); }
   private void paint(boolean reset) {
     if(reset) {list.removeAllViews();shown.clear();}
     ReviewPage page=a.repo.dishReviews(dish);
@@ -45,8 +46,9 @@ final class DishReviewSection {
         () -> {if(append) a.repo.loadMoreDishReviews(dish);else a.repo.loadDishReviews(dish);},
         () -> {paint(!append);if(!append) refreshed.run();},
         () -> {loading=false;disabled.forEach(View::setEnabled);disabled.clear();
-          refresh.setEnabled(true);more.setEnabled(true);ReviewPage page=a.repo.dishReviews(dish);
-          status.setText("已显示 "+shown.size()+" / "+page.total()+" 条评论");});
+          refresh.setEnabled(true);more.setEnabled(true);
+          if(shown.isEmpty()&&list.getChildCount()==0)status.setText("");
+          else status.setText("已显示 "+shown.size()+" / "+a.repo.dishReviews(dish).total()+" 条评论");});
   }
   private void disable(View view) {
     disabled.put(view,view.isEnabled());view.setEnabled(false);
