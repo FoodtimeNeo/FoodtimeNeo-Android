@@ -1,5 +1,7 @@
 package cn.edu.bjtu.foodtime.data.remote;
 
+import cn.edu.bjtu.foodtime.domain.repository.ContentRequest;
+import cn.edu.bjtu.foodtime.domain.repository.RepositoryException;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import java.io.*;
@@ -26,13 +28,17 @@ public class PublicCatalogCacheTest {
   private volatile int forced=0;
   private volatile boolean marked=true;
   private final List<String> conditions=Collections.synchronizedList(new ArrayList<>());
+  private final List<String> paths=Collections.synchronizedList(new ArrayList<>());
   @Before public void start()throws Exception{
     server=new ServerSocket();server.bind(new InetSocketAddress("127.0.0.1",0));
     worker=Executors.newSingleThreadExecutor();
     worker.submit(()->{
       while(!server.isClosed())try(Socket socket=server.accept()){
         var input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
-        input.readLine();String line,condition="";
+        String requestLine=input.readLine();
+        if(requestLine==null)continue;
+        paths.add(requestLine.split(" ")[1]);
+        String line,condition="";
         while((line=input.readLine())!=null&&!line.isEmpty())
           if(line.toLowerCase(Locale.ROOT).startsWith("if-none-match:"))condition=line.substring(14).trim();
         conditions.add(condition);
@@ -49,6 +55,21 @@ public class PublicCatalogCacheTest {
   @After public void stop()throws IOException{server.close();worker.shutdownNow();}
   private HttpTransport.Response read(PublicCatalogCache cache,String path)throws IOException{
     return cache.request(new HttpTransport(base),"GET",path,null,null);
+  }
+  @Test public void catalogNavigationValidatesDirectlyAndRejectsExpiredSessions()throws Exception{
+    var repository=new RemoteRepository(base,new HttpTransport(base)).withCatalogCache(temporary.newFolder());
+    repository.refresh(new ContentRequest(ContentRequest.Query.HALLS,""));
+    repository.refresh(new ContentRequest(ContentRequest.Query.STALLS,"public-hall"));
+    assertEquals(List.of("/api/v1/dining-halls","/api/v1/dining-halls",
+        "/api/v1/dining-halls/public-hall/stalls"),paths);
+    assertEquals(etag,conditions.get(1));
+
+    forced=401;
+    var expired=assertThrows(RepositoryException.class,
+        ()->repository.refresh(new ContentRequest(ContentRequest.Query.STALLS,"public-hall")));
+    assertEquals(401,expired.status());
+    assertEquals("/api/v1/dining-halls",paths.get(3));
+    assertEquals(4,paths.size());
   }
   @Test public void restartRevalidatesBeforeUsingReplicaAndOnlyReplacesChangedResource()throws Exception{
     File directory=temporary.newFolder();var cache=new PublicCatalogCache(base,directory);

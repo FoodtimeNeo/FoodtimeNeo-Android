@@ -389,9 +389,9 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
 
   @Override public void refresh(ContentRequest request) {
-    // Community reads are independently authorized; a profile round trip must not delay them.
+    // These reads already validate the session on the server.
     switch(request.query()) {
-      case COMMUNITY_FEED, COMMUNITY_FOLLOWING, MY_COMMUNITY_POSTS, MY_COMMUNITY_FAVORITES, COMMUNITY_POST -> {}
+      case HALLS, STALLS, COMMUNITY_FEED, COMMUNITY_FOLLOWING, MY_COMMUNITY_POSTS, MY_COMMUNITY_FAVORITES, COMMUNITY_POST -> {}
       default -> profile();
     }
     switch(request.query()) {
@@ -976,6 +976,7 @@ public final class RemoteRepository implements FoodtimeRepository {
   private void fetchDishImages(String id) {
     photos.put(id,page("dishes/"+id+"/images",p -> new Photo(text(p,"id"),id,text(p,"imageUrl"),"")));
   }
+  @Override public void loadDishGallery(String id) { fetchDishImages(id); }
   private List<Review> reviewPage(String path) {
     return page(path,this::review);
   }
