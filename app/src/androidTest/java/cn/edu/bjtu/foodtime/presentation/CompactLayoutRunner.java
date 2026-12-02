@@ -200,7 +200,12 @@ public final class CompactLayoutRunner extends Instrumentation {
     await("real touch scroll",()->((ScrollView)tag("canteen-menu-dishes")).getScrollY()>0);check(true,"Finger swipe scrolls right pane without parent stealing gesture");
     click("menu-stall:"+id(105));await("middle selected",()->tag("menu-stall:"+id(105)).isSelected());
     click("menu-dish:"+id(1050));await("dish detail",()->activity.route().kind().equals("detail")&&!activity.isPageLoading());check(true,"Menu dish opens existing detail");
-    ui(activity::back);await("menu restored",()->tag("menu-dish:"+id(1070))!=null&&((ScrollView)tag("canteen-menu-dishes")).getScrollY()>0);check(true,"Returning restores right-pane position");
+    ui(activity::back);
+    await("selected stall restored",()->tag("menu-dish:"+id(1050))!=null
+        &&tag("menu-stall:"+id(105)).isSelected()
+        &&((ScrollView)tag("canteen-menu-dishes")).getScrollY()>0);
+    check(true,"Returning restores the previously viewed stall and scroll position");
+    await("remaining menu finished",()->tag("menu-dish:"+id(1070))!=null);
   }
   private void changeTheme(String mode)throws Exception{
     AtomicReference<MainActivity> created=new AtomicReference<>();
@@ -247,6 +252,7 @@ public final class CompactLayoutRunner extends Instrumentation {
     changeTheme(AppTheme.SYSTEM);
   }
   private String startupScenario="";
+  private boolean menuOnly;
   private View splash(){return activity.getWindow().getDecorView().findViewWithTag("cold-start-splash");}
   private void startupScenario()throws Exception{
     if(startupScenario.equals("seed")){
@@ -293,13 +299,15 @@ public final class CompactLayoutRunner extends Instrumentation {
       ui(()->check(splash()==null,"Warm activity launch in the same process never repeats the cover"));
     }
   }
-  @Override public void onCreate(Bundle args){super.onCreate(args);startupScenario=args==null?"":args.getString("startupScenario","");start();}
+  @Override public void onCreate(Bundle args){super.onCreate(args);startupScenario=args==null?"":args.getString("startupScenario","");menuOnly=args!=null&&"true".equals(args.getString("menuOnly"));start();}
   @Override public void onStart(){Bundle result=new Bundle();try{
     if(!BuildConfig.DEBUG||!BuildConfig.APPLICATION_ID.endsWith(".layoutreview")||!BuildConfig.API_BASE_URL.equals("http://127.0.0.1:18530/api/v1/"))throw new AssertionError("Only isolated local build allowed");
     if(!startupScenario.isEmpty()){startupScenario();result.putString("stream","Compact layout PASS "+checks+" checks startup "+startupScenario+"\n");finish(-1,result);return;}
     activity=(MainActivity)startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     activity.repo.restoreSession();ui(activity::restore);
     await("fixture session",()->activity.repo.currentUser()!=null&&!activity.isPageLoading()&&splash()==null);
-    profile();draftFirstOpen();search();menu();favoriteFolders();theme();result.putString("stream","Compact layout PASS "+checks+" checks\n");finish(-1,result);
+    if(menuOnly) menu();
+    else {profile();draftFirstOpen();search();menu();favoriteFolders();theme();}
+    result.putString("stream","Compact layout PASS "+checks+" checks\n");finish(-1,result);
   }catch(Throwable error){try{screenshot("failure-android");}catch(Exception ignored){}result.putString("stream","Compact layout FAIL "+android.util.Log.getStackTraceString(error));finish(1,result);}finally{if(activity!=null)ui(activity::finish);}}
 }

@@ -662,8 +662,8 @@ public class MainActivity extends Activity {
   }
 
   private boolean isImmediate(Route target) {
-    // Catalog pages already have a dedicated skeleton; every other page paints its static shell first.
-    return !LoadingScreen.catalog(target);
+    // Verify a catalog target before rendering it or starting its dependent reads.
+    return !LoadingScreen.catalog(target)&&!target.kind().equals("detail");
   }
 
   private void render(boolean force) {
@@ -795,7 +795,7 @@ public class MainActivity extends Activity {
       case "submit-stall" -> ContentRequest.Query.HALL_TARGET;
       case "dishes" -> ContentRequest.Query.DISHES;
       case "submit-dish" -> ContentRequest.Query.STALL_TARGET;
-      case "detail" -> ContentRequest.Query.DISH_DETAIL;
+      case "detail" -> ContentRequest.Query.DISH_TARGET;
       case "gallery" -> ContentRequest.Query.DISH_IMAGES;
       case "upload-photo","review" -> ContentRequest.Query.DISH_TARGET;
       case "community" -> ContentRequest.Query.COMMUNITY_FEED;
@@ -1385,6 +1385,9 @@ public class MainActivity extends Activity {
   /** Coalesce reads per resource, without dropping other floors or blocking navigation/writes. */
   void read(String key,View trigger,TextView error,Runnable work,Runnable success,Runnable finished) {
     read(worker,key,trigger,error,work,success,finished);
+  }
+  void readCatalog(String key,View trigger,TextView error,Runnable work,Runnable success,Runnable finished) {
+    read(navigationWorker,key,trigger,error,work,success,finished);
   }
   void recordPostView(String key,Runnable work,Runnable success) {
     read(statisticsWorker,key,null,new TextView(this),work,success,() -> {});
