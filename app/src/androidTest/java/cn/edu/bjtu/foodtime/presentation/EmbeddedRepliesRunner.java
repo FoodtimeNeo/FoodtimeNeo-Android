@@ -59,7 +59,7 @@ public final class EmbeddedRepliesRunner extends Instrumentation {
   private FoodtimeRepository repository() {
     return (FoodtimeRepository)Proxy.newProxyInstance(FoodtimeRepository.class.getClassLoader(),new Class<?>[]{FoodtimeRepository.class},(proxy,method,args) -> switch(method.getName()) {
       case "currentUser" -> new User("user","20260001@bjtu.edu.cn","测试用户","user",true);
-      case "restoreSession","refresh" -> null;
+      case "restoreSession","refresh","loadDishReviews","loadDishGallery" -> null;
       case "hasLoadedReviewReplies" -> loaded;
       case "reviewReplies" -> page();
       case "loadReviewReplies" -> {loads.incrementAndGet();loaded=true;cachedTotal=publicCount;yield null;}

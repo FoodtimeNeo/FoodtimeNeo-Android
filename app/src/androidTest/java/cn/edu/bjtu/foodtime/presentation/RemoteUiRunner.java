@@ -125,7 +125,7 @@ public class RemoteUiRunner extends Instrumentation {
       await(() -> text("正在连接…")==null,"session restoration");
       if(activity.repo.currentUser()!=null) logout();screenshot("login");
       login(userAccount);check(!activity.repo.currentUser().isAdmin(),"Normal account role from real session");screenshot("halls");
-      detail();check(text("评分")!=null&&text(activity.repo.rating(activity.route().id()).reviewCount()+" 条评价")!=null,"Current server rating count displayed");screenshot("detail");
+      detail();await(()->text("评分")!=null&&text(activity.repo.rating(activity.route().id()).reviewCount()+" 条评价")!=null,"Current server rating count displayed");screenshot("detail");
       main(() -> activity.scroll.scrollTo(0,300));int[] position={0};main(() -> position[0]=activity.scroll.getScrollY());
       profile();screenshot("profile");main(() -> activity.selectTab("dining"));loaded("detail");
       await(() -> activity.scroll.getScrollY()==position[0],"preserved scroll");check(true,"Tabs preserve detail route and scroll");
