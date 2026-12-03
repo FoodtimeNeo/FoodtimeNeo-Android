@@ -69,14 +69,18 @@ public class HttpTransportTest {
           boolean retry = request[1].endsWith("/retry");
           if (retry) writeAttempts.incrementAndGet();
           boolean csrf = request[1].endsWith("/csrf");
-          String body = limited ? "rate limited" : csrf ? "token" : request[0] + ":" + headers.get("cookie") + ":" + headers.get("x-csrf-token");
+          boolean legacy = request[1].endsWith("/legacy");
+          String body = legacy ? headers.getOrDefault("connection", "") : limited ? "rate limited"
+              : csrf ? "token" : request[0] + ":" + headers.get("cookie") + ":" + headers.get("x-csrf-token");
           byte[] response = body.getBytes(StandardCharsets.UTF_8);
           String extra = limited ? "Retry-After: 60\r\n" : retry ? "Retry-After: 0\r\n"
               : csrf ? "Set-Cookie: FOODTIME_SESSION=opaque; Path=/; HttpOnly\r\n" : "";
           String status = limited ? "429 Too Many Requests" : retry ? "503 Service Unavailable" : "200 OK";
           var out = socket.getOutputStream();
-          out.write(("HTTP/1.1 " + status + "\r\n"
-              + extra + "Content-Length: " + response.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+          String protocol = legacy ? "HTTP/1.0" : "HTTP/1.1";
+          String connection = legacy ? "" : "Connection: close\r\n";
+          out.write((protocol + " " + status + "\r\n" + extra + "Content-Length: " + response.length
+              + "\r\n" + connection + "\r\n").getBytes(StandardCharsets.UTF_8));
           out.write(response); out.flush();
         } catch (Exception failure) {
           if (!server.isClosed()) throw new IllegalStateException(failure);
@@ -109,6 +113,15 @@ public class HttpTransportTest {
     assertEquals("0", response.header("Retry-After"));
     assertEquals("http/1.1", response.protocol());
     assertEquals(1, writeAttempts.get());
+  }
+
+  @Test public void cleartextHttp10CanCloseBetweenRequests() throws Exception {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      var response = client.request("GET", "/legacy", null, null);
+      assertEquals(200, response.status());
+      assertEquals("http/1.0", response.protocol());
+      assertEquals("close", response.body());
+    }
   }
 
   @Test(expected = IllegalArgumentException.class)

@@ -32,6 +32,9 @@ public final class HttpTransport {
       .connectTimeout(5, TimeUnit.SECONDS)
       .readTimeout(10, TimeUnit.SECONDS)
       .build();
+  private static final OkHttpClient READ_CLIENT = CLIENT.newBuilder()
+      .retryOnConnectionFailure(true)
+      .build();
   private static final OkHttpClient UPLOAD_CLIENT = CLIENT.newBuilder()
       .connectTimeout(15, TimeUnit.SECONDS)
       .readTimeout(180, TimeUnit.SECONDS)
@@ -125,6 +128,8 @@ public final class HttpTransport {
     }
     var request = new Request.Builder().url(target.toString())
         .header("Accept", "application/json").header("X-Foodtime-Client", "android");
+    // Cleartext integration fixtures can use HTTP/1.0 and close without a Connection header.
+    if (target.getScheme().equals("http")) request.header("Connection", "close");
     long ticket;
     synchronized (cookies) {
       ticket = sessionGeneration;
@@ -136,8 +141,9 @@ public final class HttpTransport {
       if (header.getKey().equalsIgnoreCase("If-None-Match")) request.header(header.getKey(), header.getValue());
     }
     if (csrf != null && !csrf.isEmpty()) request.header("X-CSRF-TOKEN", csrf);
-    if (!method.equals("GET") && !method.equals("HEAD")) body = singleUse(body);
-    var call = client.newCall(request.method(method, body).build());
+    boolean read = method.equals("GET") || method.equals("HEAD");
+    if (!read) body = singleUse(body);
+    var call = (read ? READ_CLIENT : client).newCall(request.method(method, body).build());
     var cancellation = CANCELLATIONS.scheduleWithFixedDelay(() -> {
       if (caller.isInterrupted()) call.cancel();
     }, 50, 50, TimeUnit.MILLISECONDS);
