@@ -18,12 +18,14 @@ adb reverse tcp:18530 tcp:18530
 adb shell am instrument -w cn.edu.bjtu.foodtime.layoutreview.test/cn.edu.bjtu.foodtime.presentation.CompactLayoutRunner | tee "$output/instrumentation.txt"
 failed=0
 grep -Eq 'Compact layout PASS [0-9]+ checks' "$output/instrumentation.txt" || failed=1
-for scenario in seed fast slow fail timeout abort; do
+for scenario in seed fast slow fail timeout abort capability capability-expired; do
   case "$scenario" in
     slow) settings='{"sessionDelay":2.5,"hallDelay":1,"sessionFailure":false}' ;;
     fail) settings='{"sessionDelay":0,"hallDelay":0,"sessionFailure":true}' ;;
     timeout) settings='{"sessionDelay":8,"hallDelay":8,"sessionFailure":false}' ;;
     abort) settings='{"sessionDelay":2.5,"hallDelay":1,"sessionFailure":false}' ;;
+    capability) settings='{"sessionDelay":0,"hallDelay":0,"sessionFailure":false,"holdCapabilities":true,"capabilityStatus":200}' ;;
+    capability-expired) settings='{"sessionDelay":0,"hallDelay":0,"sessionFailure":false,"holdCapabilities":true,"capabilityStatus":401}' ;;
     *) settings='{"sessionDelay":0,"hallDelay":0,"sessionFailure":false}' ;;
   esac
   curl --fail --silent -X POST -H 'Content-Type: application/json' -d "$settings" http://127.0.0.1:18530/fixture/control > /dev/null
