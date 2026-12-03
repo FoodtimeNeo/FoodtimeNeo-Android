@@ -1,28 +1,53 @@
 package cn.edu.bjtu.foodtime.data.remote;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
-import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okio.BufferedSink;
 
 /** HTTP protocol only. Callers execute requests off the UI thread and interpret API JSON. */
 public final class HttpTransport {
   private static final java.util.concurrent.ScheduledExecutorService CANCELLATIONS=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(run->{Thread thread=new Thread(run,"image-request-cancellation");thread.setDaemon(true);return thread;});
-  public record Response(int status, String body, Map<String, List<String>> headers) {
+  private static final int RESPONSE_LIMIT = 20 * 1024 * 1024;
+  private static final String JSON = "application/json; charset=utf-8";
+  private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+      .followRedirects(false)
+      .retryOnConnectionFailure(false)
+      .connectTimeout(5, TimeUnit.SECONDS)
+      .readTimeout(10, TimeUnit.SECONDS)
+      .build();
+  private static final OkHttpClient READ_CLIENT = CLIENT.newBuilder()
+      .retryOnConnectionFailure(true)
+      .build();
+  private static final OkHttpClient UPLOAD_CLIENT = CLIENT.newBuilder()
+      .connectTimeout(15, TimeUnit.SECONDS)
+      .readTimeout(180, TimeUnit.SECONDS)
+      .writeTimeout(180, TimeUnit.SECONDS)
+      .build();
+
+  public record Response(int status, String body, Map<String, List<String>> headers, String protocol) {
     public String header(String name) {
       List<String> values = headers.get(name);
       return values == null || values.isEmpty() ? "" : values.get(0);
     }
   }
-  public record BinaryResponse(int status,byte[] body,Map<String,List<String>> headers) {}
+  public record BinaryResponse(int status, byte[] body, Map<String, List<String>> headers, String protocol) {}
 
   private final URI base;
   private final CookieManager cookies;
@@ -61,123 +86,105 @@ public final class HttpTransport {
 
   public Response request(String method, String path, String json, String csrf)
       throws IOException {
-    return send(method, path, json == null ? null : json.getBytes(StandardCharsets.UTF_8),
-        "application/json; charset=utf-8", csrf);
+    return request(method, path, json, csrf, Map.of());
   }
 
   public Response request(String method,String path,String json,String csrf,Map<String,String> headers) throws IOException {
-    BinaryResponse raw=exchange(method,path,json==null?null:json.getBytes(StandardCharsets.UTF_8),
-        "application/json; charset=utf-8",csrf,headers);
-    return new Response(raw.status(),new String(raw.body(),StandardCharsets.UTF_8),raw.headers());
+    RequestBody body = json == null ? null : RequestBody.create(json, MediaType.get(JSON));
+    return text(exchange(CLIENT, method, path, body, csrf, headers));
   }
 
   public Response send(String method, String path, byte[] payload, String contentType,
       String csrf) throws IOException {
-    BinaryResponse raw=exchange(method,path,payload,contentType,csrf,Map.of());
-    return new Response(raw.status(),new String(raw.body(),StandardCharsets.UTF_8),raw.headers());
+    MediaType type = contentType == null ? null : MediaType.parse(contentType);
+    RequestBody body = payload == null ? null : RequestBody.create(payload, type);
+    return text(exchange(CLIENT, method, path, body, csrf, Map.of()));
   }
   /** Streams one image file as multipart without buffering the whole payload in memory. */
-  public Response sendFile(String path, java.io.File file, String csrf) throws IOException {
-    String boundary="foodtime"+java.util.UUID.randomUUID();
-    byte[] head=("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.UTF_8);
-    byte[] tail=("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
-    long total=head.length+file.length()+tail.length;
-    Exchange exchange=open("POST",path,"multipart/form-data; boundary="+boundary,csrf,Map.of());
-    try {
-      var connection=exchange.connection();
-      connection.setDoOutput(true);
-      connection.setConnectTimeout(15000);
-      connection.setReadTimeout(180000);
-      connection.setFixedLengthStreamingMode(total);
-      try(var out=connection.getOutputStream();var in=new java.io.FileInputStream(file)) {
-        out.write(head);
-        byte[] buffer=new byte[65536];int count;
-        while((count=in.read(buffer))!=-1)out.write(buffer,0,count);
-        out.write(tail);
-      }
-      BinaryResponse raw=read(exchange);
-      return new Response(raw.status(),new String(raw.body(),StandardCharsets.UTF_8),raw.headers());
-    } finally { exchange.cancellation().cancel(false);exchange.connection().disconnect(); }
+  public Response sendFile(String path, File file, String csrf) throws IOException {
+    var body = new MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("file", "photo.jpg", RequestBody.create(file, MediaType.get("image/jpeg")))
+        .build();
+    return text(exchange(UPLOAD_CLIENT, "POST", path, body, csrf, Map.of()));
   }
   public BinaryResponse bytes(String path) throws IOException {
     return bytes(path,Map.of());
   }
   public BinaryResponse bytes(String path,Map<String,String> headers) throws IOException {
-    return exchange("GET",path,null,null,null,headers);
+    return exchange(CLIENT, "GET", path, null, null, headers);
   }
-  private record Exchange(HttpURLConnection connection, URI target, Thread caller, long ticket,
-                          java.util.concurrent.ScheduledFuture<?> cancellation) { }
-  private Exchange open(String method,String path,String contentType,String csrf,Map<String,String> extra) throws IOException {
-    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("Request cancelled");
+
+  private static Response text(BinaryResponse raw) {
+    return new Response(raw.status(), new String(raw.body(), StandardCharsets.UTF_8), raw.headers(), raw.protocol());
+  }
+
+  private BinaryResponse exchange(OkHttpClient client, String method, String path, RequestBody body,
+      String csrf, Map<String, String> extra) throws IOException {
+    Thread caller = Thread.currentThread();
+    if (caller.isInterrupted()) throw new InterruptedIOException("Request cancelled");
     URI target = base.resolve(path.startsWith("/") ? path.substring(1) : path);
     if (!base.getScheme().equals(target.getScheme()) || !base.getAuthority().equals(target.getAuthority())) {
       throw new IllegalArgumentException("Requests must remain on the configured API origin");
     }
-    HttpURLConnection connection = (HttpURLConnection) target.toURL().openConnection();
-    Thread caller=Thread.currentThread();
-    try {
-      connection.setInstanceFollowRedirects(false);
-      connection.setConnectTimeout(5000);
-      connection.setReadTimeout(10000);
-      connection.setRequestMethod(method);
-      connection.setRequestProperty("Accept", "application/json");
-      // 后端按注册路径识别官方客户端；未知客户端在 enforce 模式下会被拒绝。
-      connection.setRequestProperty("X-Foodtime-Client", "android");
-      long ticket;
-      synchronized(cookies) {
-        ticket=sessionGeneration;
-        for (Map.Entry<String, List<String>> entry : cookies.get(target, Map.of()).entrySet()) {
-          if (!entry.getValue().isEmpty()) {
-            connection.setRequestProperty(entry.getKey(), String.join("; ", entry.getValue()));
-          }
-        }
-      }
-      for(var header:extra.entrySet())if(header.getKey().equalsIgnoreCase("If-None-Match"))connection.setRequestProperty(header.getKey(),header.getValue());
-      if (csrf != null && !csrf.isEmpty()) connection.setRequestProperty("X-CSRF-TOKEN", csrf);
-      if (contentType != null) connection.setRequestProperty("Content-Type", contentType);
-      var cancellation=CANCELLATIONS.scheduleWithFixedDelay(()->{if(caller.isInterrupted())connection.disconnect();},50,50,java.util.concurrent.TimeUnit.MILLISECONDS);
-      return new Exchange(connection,target,caller,ticket,cancellation);
-    } catch (IOException | RuntimeException failure) {
-      connection.disconnect();
-      throw failure;
-    }
-  }
-  private BinaryResponse read(Exchange exchange) throws IOException {
-    HttpURLConnection connection=exchange.connection();URI target=exchange.target();
-    Thread caller=exchange.caller();long ticket=exchange.ticket();
-    int status = connection.getResponseCode();
-    synchronized(cookies) {if(ticket==sessionGeneration&&!caller.isInterrupted())cookies.put(target, connection.getHeaderFields());}
-    Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-    connection.getHeaderFields().forEach((name, values) -> {
-      if (name != null && values != null) headers.put(name, List.copyOf(values));
-    });
-    InputStream stream = status == 304 ? null : status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-    byte[] body = new byte[0];
-    if (stream != null) {
-      try (stream; var out = new ByteArrayOutputStream()) {
-        byte[] buffer = new byte[8192];
-        int count;
-        while ((count = stream.read(buffer)) != -1) {
-          if (out.size() + count > 20 * 1024 * 1024) throw new IOException("Response exceeds limit");
-          out.write(buffer, 0, count);
-        }
-        body = out.toByteArray();
+    var request = new Request.Builder().url(target.toString())
+        .header("Accept", "application/json").header("X-Foodtime-Client", "android");
+    // Cleartext integration fixtures can use HTTP/1.0 and close without a Connection header.
+    if (target.getScheme().equals("http")) request.header("Connection", "close");
+    long ticket;
+    synchronized (cookies) {
+      ticket = sessionGeneration;
+      for (var header : cookies.get(target, Map.of()).entrySet()) {
+        if (!header.getValue().isEmpty()) request.header(header.getKey(), String.join("; ", header.getValue()));
       }
     }
-    synchronized(cookies) {if(ticket!=sessionGeneration)throw new IOException("Session changed during request");}
-    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("Request cancelled");
-    return new BinaryResponse(status, body, Collections.unmodifiableMap(headers));
-  }
-  private BinaryResponse exchange(String method,String path,byte[] payload,String contentType,String csrf,Map<String,String> extra) throws IOException {
-    Exchange exchange=open(method,path,contentType,csrf,extra);
-    try {
-      if (payload != null) {
-        exchange.connection().setDoOutput(true);
-        exchange.connection().setFixedLengthStreamingMode(payload.length);
-        try (var out = exchange.connection().getOutputStream()) { out.write(payload); }
+    for (var header : extra.entrySet()) {
+      if (header.getKey().equalsIgnoreCase("If-None-Match")) request.header(header.getKey(), header.getValue());
+    }
+    if (csrf != null && !csrf.isEmpty()) request.header("X-CSRF-TOKEN", csrf);
+    boolean read = method.equals("GET") || method.equals("HEAD");
+    if (!read) body = singleUse(body);
+    var call = (read ? READ_CLIENT : client).newCall(request.method(method, body).build());
+    var cancellation = CANCELLATIONS.scheduleWithFixedDelay(() -> {
+      if (caller.isInterrupted()) call.cancel();
+    }, 50, 50, TimeUnit.MILLISECONDS);
+    try (var response = call.execute()) {
+      Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      response.headers().toMultimap().forEach((name, values) -> headers.put(name, List.copyOf(values)));
+      synchronized (cookies) {
+        if (ticket == sessionGeneration && !caller.isInterrupted()) cookies.put(target, headers);
       }
-      return read(exchange);
-    } finally { exchange.cancellation().cancel(false);exchange.connection().disconnect(); }
+      byte[] data = response.code() == 304 ? new byte[0] : readBody(response.body().byteStream());
+      synchronized (cookies) {
+        if (ticket != sessionGeneration) throw new IOException("Session changed during request");
+      }
+      if (caller.isInterrupted()) throw new InterruptedIOException("Request cancelled");
+      return new BinaryResponse(response.code(), data, Collections.unmodifiableMap(headers), response.protocol().toString());
+    } finally {
+      cancellation.cancel(false);
+    }
+  }
+
+  private static byte[] readBody(InputStream stream) throws IOException {
+    try (stream; var out = new ByteArrayOutputStream()) {
+      byte[] buffer = new byte[8192];
+      int count;
+      while ((count = stream.read(buffer)) != -1) {
+        if (out.size() + count > RESPONSE_LIMIT) throw new IOException("Response exceeds limit");
+        out.write(buffer, 0, count);
+      }
+      return out.toByteArray();
+    }
+  }
+
+  /** Preserve the caller's one-attempt contract even if an upstream suggests replaying a write. */
+  private static RequestBody singleUse(RequestBody body) {
+    RequestBody delegate = body == null ? RequestBody.create(new byte[0], null) : body;
+    return new RequestBody() {
+      @Override public MediaType contentType() { return delegate.contentType(); }
+      @Override public long contentLength() throws IOException { return delegate.contentLength(); }
+      @Override public void writeTo(BufferedSink sink) throws IOException { delegate.writeTo(sink); }
+      @Override public boolean isOneShot() { return true; }
+    };
   }
 
   public void clearSession() {

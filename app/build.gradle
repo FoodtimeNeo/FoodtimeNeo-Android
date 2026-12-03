@@ -70,6 +70,8 @@ dependencies {
     implementation 'io.noties.markwon:ext-tables:4.6.2'
     implementation 'io.noties.markwon:ext-strikethrough:4.6.2'
     implementation 'io.noties.markwon:image:4.6.2'
+    // OkHttp 5.5 requires compileSdk 37; this app builds against 36.
+    implementation 'com.squareup.okhttp3:okhttp:5.4.0'
     // bsdiff 补丁解压使用 bzip2；仅更新路径使用。
     implementation 'org.apache.commons:commons-compress:1.27.1'
     testImplementation 'junit:junit:4.13.2'
