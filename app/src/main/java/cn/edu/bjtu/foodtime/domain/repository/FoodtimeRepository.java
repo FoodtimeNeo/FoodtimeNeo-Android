@@ -11,6 +11,8 @@ public interface FoodtimeRepository extends AuthRepository, CatalogRepository, V
   /** Run on a worker. Read methods below return immutable cached snapshots. */
   default boolean hasSessionToRestore() { return true; }
   default void restoreSession() {}
+  /** Verify the saved identity for the home page. Capability-dependent controls load separately. */
+  default void restoreSessionForHome() { restoreSession(); }
   default void refresh(ContentRequest request) {}
   default RatingSummary rating(String dishId) { return new RatingSummary(null,0); }
   default ReviewPage dishReviews(String dishId) {

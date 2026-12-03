@@ -224,6 +224,8 @@ public class MainActivity extends Activity {
     if (!repo.hasSessionToRestore()) {
       showAuth(authRegistration); checkAppRelease(false); return;
     }
+    boolean home = pendingOperation == 0 && route().kind().equals("dining")
+        && !incomingInbox && incomingPost.isEmpty() && incomingNotification == null;
     int ticket=++generation;
     shell(false);
     LinearLayout startupStatus = StartupScreen.show(this);
@@ -233,14 +235,51 @@ public class MainActivity extends Activity {
     };
     startupStatus.postDelayed(slowSessionHint,3000);
     worker.execute(() -> {
-      RuntimeException error=null;try {repo.restoreSession();}catch(RuntimeException e){error=e;}
+      RuntimeException error = null;
+      try {
+        if (home) repo.restoreSessionForHome();
+        else repo.restoreSession();
+      } catch (RuntimeException failure) {
+        error = failure;
+      }
       RuntimeException failure=error;
       runOnUiThread(() -> {
         startupStatus.removeCallbacks(slowSessionHint);
         if(isDestroyed()||ticket!=generation) return;
         if(failure!=null) {StartupScreen.failed(this,startupStatus,safeMessage(failure));startupReady();}
         else if(pendingOperation!=0) recoverOperation();
-        else if(repo.currentUser()==null) {showAuth(authRegistration);checkAppRelease(false);}else openApp();
+        else if(repo.currentUser()==null) {showAuth(authRegistration);checkAppRelease(false);}
+        else {
+          openApp();
+          if (home && !"appeal_only".equals(repo.sessionMode())) refreshHomeCapabilities();
+        }
+      });
+    });
+  }
+
+  private void refreshHomeCapabilities() {
+    String account = actor();
+    if (account.isEmpty()) return;
+    inboxWorker.execute(() -> {
+      if (!account.equals(actor())) return;
+      try { repo.loadCapabilities(); }
+      catch (RepositoryException unavailable) { /* A failed projection grants no capabilities. */ }
+      runOnUiThread(() -> {
+        if (isDestroyed() || isFinishing()) return;
+        Runnable update = () -> {
+          if (repo.currentUser() == null && (contentReady || navigationLoading)) {
+            signedOut();
+            message("登录已失效，请重新登录");
+          } else if (account.equals(actor()) && contentReady && !navigationLoading && !writeInFlight) {
+            switch (route().kind()) {
+              case "admin", "admin-reports", "admin-report-thread", "admin-appeals",
+                  "community", "community-detail", "community-pins" -> refreshPage();
+              default -> { }
+            }
+          }
+        };
+        if (stateSaved) deferredReads.add(update);
+        else update.run();
       });
     });
   }

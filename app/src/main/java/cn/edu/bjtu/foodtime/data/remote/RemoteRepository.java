@@ -151,11 +151,14 @@ public final class RemoteRepository implements FoodtimeRepository {
     synchronized(imageEpoch){imageEpoch.incrementAndGet();if(imageCache!=null)imageCache.clear(false);}
   }
   @Override public boolean hasSessionToRestore() { return user != null || http.hasSessionCookie(); }
-  @Override public void restoreSession() {
+  @Override public void restoreSession() { restoreSession(true); }
+  @Override public void restoreSessionForHome() { restoreSession(false); }
+
+  private void restoreSession(boolean includeCapabilities) {
     try {
       profile();
       sessionMode="normal";
-      fetchCapabilitiesQuietly();
+      if (includeCapabilities) fetchCapabilitiesQuietly();
     } catch(RepositoryException failure) {
       if(failure.status()==401) return;
       if(failure.status()!=403) throw failure;
