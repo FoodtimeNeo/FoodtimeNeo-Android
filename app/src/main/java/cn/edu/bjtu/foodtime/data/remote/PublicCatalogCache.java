@@ -29,7 +29,7 @@ final class PublicCatalogCache {
         try{
           Object data=new JSONTokener(cached.data()).nextValue();
           registerMedia(data);
-          return new HttpTransport.Response(200,new JSONObject().put("code","OK").put("data",data).toString(),response.headers());
+          return new HttpTransport.Response(200,new JSONObject().put("code","OK").put("data",data).toString(),response.headers(),response.protocol());
         }catch(JSONException failure){store.remove(key);}
       }
       // A missing/invalid replica never turns into an empty success or an unbounded retry.
