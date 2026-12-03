@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -45,6 +46,7 @@ public class HttpTransportTest {
   private ServerSocket server;
   private ExecutorService worker;
   private HttpTransport client;
+  private final AtomicInteger writeAttempts = new AtomicInteger();
 
   @Before public void setup() throws Exception {
     server = new ServerSocket();
@@ -64,12 +66,16 @@ public class HttpTransportTest {
           int length = Integer.parseInt(headers.getOrDefault("content-length", "0"));
           for (int i = 0; i < length; i++) in.read();
           boolean limited = request[1].endsWith("/limited");
+          boolean retry = request[1].endsWith("/retry");
+          if (retry) writeAttempts.incrementAndGet();
           boolean csrf = request[1].endsWith("/csrf");
           String body = limited ? "rate limited" : csrf ? "token" : request[0] + ":" + headers.get("cookie") + ":" + headers.get("x-csrf-token");
           byte[] response = body.getBytes(StandardCharsets.UTF_8);
-          String extra = limited ? "Retry-After: 60\r\n" : csrf ? "Set-Cookie: FOODTIME_SESSION=opaque; Path=/; HttpOnly\r\n" : "";
+          String extra = limited ? "Retry-After: 60\r\n" : retry ? "Retry-After: 0\r\n"
+              : csrf ? "Set-Cookie: FOODTIME_SESSION=opaque; Path=/; HttpOnly\r\n" : "";
+          String status = limited ? "429 Too Many Requests" : retry ? "503 Service Unavailable" : "200 OK";
           var out = socket.getOutputStream();
-          out.write(((limited ? "HTTP/1.1 429 Too Many Requests\r\n" : "HTTP/1.1 200 OK\r\n")
+          out.write(("HTTP/1.1 " + status + "\r\n"
               + extra + "Content-Length: " + response.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
           out.write(response); out.flush();
         } catch (Exception failure) {
@@ -95,6 +101,14 @@ public class HttpTransportTest {
     assertEquals(429, response.status());
     assertEquals("60", response.header("retry-after"));
     assertEquals("rate limited", response.body());
+  }
+
+  @Test public void aZeroRetryAfterDoesNotReplayAWrite() throws Exception {
+    var response = client.request("DELETE", "/retry", null, "csrf-token");
+    assertEquals(503, response.status());
+    assertEquals("0", response.header("Retry-After"));
+    assertEquals("http/1.1", response.protocol());
+    assertEquals(1, writeAttempts.get());
   }
 
   @Test(expected = IllegalArgumentException.class)
