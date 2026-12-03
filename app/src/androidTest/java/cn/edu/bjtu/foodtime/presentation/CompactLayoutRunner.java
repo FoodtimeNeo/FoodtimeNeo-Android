@@ -254,6 +254,19 @@ public final class CompactLayoutRunner extends Instrumentation {
   private String startupScenario="";
   private boolean menuOnly;
   private View splash(){return activity.getWindow().getDecorView().findViewWithTag("cold-start-splash");}
+  private void releaseStartupCapabilities() throws Exception {
+    var control = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:18530/fixture/control").openConnection();
+    try {
+      control.setRequestMethod("POST");
+      control.setDoOutput(true);
+      try (var output = control.getOutputStream()) {
+        output.write("{\"holdCapabilities\":false}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      }
+      try (var response = control.getInputStream()) { response.readAllBytes(); }
+    } finally {
+      control.disconnect();
+    }
+  }
   private void startupScenario()throws Exception{
     if(startupScenario.equals("seed")){
       var cookies=new cn.edu.bjtu.foodtime.data.remote.EncryptedCookieStore(getTargetContext(),BuildConfig.API_BASE_URL);
@@ -293,6 +306,18 @@ public final class CompactLayoutRunner extends Instrumentation {
       screenshot("startup-"+startupScenario+"-android");
     }else{
       await("home content",()->tag("dining-hall:"+id(10))!=null&&!activity.isPageLoading());
+      if (startupScenario.equals("capability") || startupScenario.equals("capability-expired")) {
+        check(activity.repo.capabilities().revision().isEmpty(), "Home opens while the capability response is held");
+        releaseStartupCapabilities();
+        if (startupScenario.equals("capability-expired")) {
+          await("expired session returns to login", () -> activity.repo.currentUser() == null
+              && tag("dining-hall:"+id(10)) == null);
+          check(activity.repo.capabilities().revision().isEmpty(), "An expired session keeps no capabilities");
+          return;
+        }
+        await("capabilities update after home is available", () -> activity.repo.capabilities().revision().equals("fixture"));
+        check(true, "The late capability snapshot belongs to the authenticated session");
+      }
       screenshot("startup-"+startupScenario+"-ready-android");
       ui(activity::finish);
       activity=(MainActivity)startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
