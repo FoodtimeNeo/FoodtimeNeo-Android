@@ -48,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
   if p=='/api/v1/search/capabilities':return self.send({'distanceHallIds':[],'coordinateSystem':'WGS84','distanceKind':'straight-line'})
   if p in ['/api/v1/auth/me','/api/v1/users/me/profile']:
    time.sleep(state['sessionDelay']);return self.send(None,503) if state['sessionFailure'] else self.send(user)
+  if p=='/api/v1/users/me/profile/counts':
+   return self.send({'followingCount':12,'followerCount':8,'favoriteDishCount':31,'favoritePostCount':52,'myPostCount':65,'myReviewCount':0,'myVenueReviewCount':43,'myReplyCount':0,'unreadNoticeCount':0,'unreadMessageCount':0,'unreadDirectMessageCount':0,'totalUnreadCount':0,'generatedAtMs':0})
   if p=='/api/v1/auth/csrf':return self.send({'token':'fixture','headerName':'X-CSRF-TOKEN'})
   if p=='/api/v1/users/me/capabilities':
    status=state['capabilityStatus']
