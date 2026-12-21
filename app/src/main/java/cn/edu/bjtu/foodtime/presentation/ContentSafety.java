@@ -16,7 +16,11 @@ final class ContentSafety {
     reason.setFilters(new InputFilter[] {new InputFilter.LengthFilter(500)});
     var content = Ui.col(activity);
     content.setPadding(Ui.dp(activity, 20), 0, Ui.dp(activity, 20), 0);
-    String prompt = type.equals("message") ? "平台管理员会收到所选私信及举报说明。" : "请说明内容违反了哪些社区规则。";
+    String prompt = type.equals("message")
+        ? "平台管理员会收到所选私信及举报说明。"
+        : type.equals("user")
+            ? "请说明举报该用户的原因，管理员核实后将按社区规范处理。"
+            : "请说明内容违反了哪些社区规则。";
     content.addView(Ui.text(activity, prompt, 14, Design.MUTED));
     content.addView(reason);
     TextView error = Ui.text(activity, "", 13, Design.RED);

@@ -41,12 +41,16 @@ final class DishReviewSection {
     if(a.operationInFlight()) {a.message("正在提交，请稍候");return;}
     loading=true;refresh.setEnabled(false);more.setEnabled(false);
     status.setText("正在加载评论…");
-    if(!append) disable(list);
+    if(!append) {
+      disable(list);
+      if (shown.isEmpty()) LoadingScreen.listSkeleton(a, list, "正在加载评论…", 2);
+    }
     a.read("dish-reviews:"+dish,append?more:refresh,error,
         () -> {if(append) a.repo.loadMoreDishReviews(dish);else a.repo.loadDishReviews(dish);},
         () -> {paint(!append);if(!append) refreshed.run();},
         () -> {loading=false;disabled.forEach(View::setEnabled);disabled.clear();
           refresh.setEnabled(true);more.setEnabled(true);
+          if(shown.isEmpty())list.removeAllViews();
           if(shown.isEmpty()&&list.getChildCount()==0)status.setText("");
           else status.setText("已显示 "+shown.size()+" / "+a.repo.dishReviews(dish).total()+" 条评论");});
   }

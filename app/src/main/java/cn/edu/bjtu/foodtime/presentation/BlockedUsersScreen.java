@@ -40,13 +40,14 @@ final class BlockedUsersScreen {
   }
   private void load(int page) {
     if(busy||a.operationInFlight())return;
-    setBusy(true);status.setText("加载中…");
+    setBusy(true);status.setText("");
+    if(current==null)LoadingScreen.listSkeleton(a,rows,"正在读取黑名单…",3);
     AtomicReference<BlockedUserPage> result=new AtomicReference<>();
     a.read(key,refresh,error,()->result.set(a.repo.blockedUsers(page)),()->{
       BlockedUserPage next=result.get();
       if(next.items().isEmpty()&&page>1){load(Math.max(1,(int)((next.total()+19)/20)));return;}
       current=next;paint();
-    },()->{setBusy(false);status.setText(current==null?"":current.total()+" 位用户");});
+    },()->{setBusy(false);if(current==null)rows.removeAllViews();status.setText(current==null?"":current.total()+" 位用户");});
   }
   private void paint() {
     rows.removeAllViews();controls.removeAllViews();actions.clear();

@@ -222,14 +222,18 @@ final class DishScreen {
     state.setGravity(Gravity.CENTER);
     state.setMinimumHeight(Ui.dp(a, 224));
     state.setBackgroundColor(Design.ALT);
-    TextView retry = Ui.button(a, "正在加载图册…", false, () -> {});
+    LinearLayout spinner = LoadingScreen.spinnerHeader(a, "正在加载图册…", 5, false);
+    TextView retry = Ui.button(a, "重新加载图册", false, () -> {});
+    retry.setVisibility(View.GONE);
     TextView error = Ui.text(a, "", 13, Design.RED);
     Ui.observeError(error);
+    state.addView(spinner);
     state.addView(retry);
     state.addView(error);
     media.addView(state, new FrameLayout.LayoutParams(-1, -2));
     Runnable load = () -> {
-      retry.setText("正在加载图册…");
+      spinner.setVisibility(View.VISIBLE);
+      retry.setVisibility(View.GONE);
       a.readCatalog("dish-detail-gallery:"+dish.id(), retry, error, () -> a.repo.loadDishGallery(dish.id()), () -> {
         List<Photo> photos = a.repo.photos(dish.id());
         media.removeAllViews();
@@ -244,7 +248,13 @@ final class DishScreen {
         album.setOnClickListener(v -> a.go("gallery", dish.id()));
         galleryStrip.addView(album);
         galleryStrip.setVisibility(View.VISIBLE);
-      }, () -> retry.setText("重新加载图册"));
+      }, () -> {
+        if (error.getText().length() > 0) {
+          spinner.setVisibility(View.GONE);
+          retry.setText("重新加载图册");
+          retry.setVisibility(View.VISIBLE);
+        }
+      });
     };
     retry.setOnClickListener(v -> load.run());
     load.run();

@@ -8,7 +8,7 @@ import cn.edu.bjtu.foodtime.BuildConfig;
 import cn.edu.bjtu.foodtime.R;
 import cn.edu.bjtu.foodtime.domain.model.Models.*;
 import cn.edu.bjtu.foodtime.domain.model.ReleaseVersion;
-import cn.edu.bjtu.foodtime.domain.repository.ContentRequest;
+import cn.edu.bjtu.foodtime.domain.repository.FoodtimeRepository.ProfileCounts;
 import java.util.*;
 
 final class ProfileScreen {
@@ -115,15 +115,20 @@ final class ProfileScreen {
     saved.add("发帖草稿", "community-create", "", R.drawable.ic_hub_edit, "");
 
     List<Review> myReviews = a.repo.myReviews();
-    String reviewsCount = myReviews != null && !myReviews.isEmpty() ? String.valueOf(myReviews.size()) : "";
+    ProfileCounts cachedCounts = a.repo.cachedProfileCounts();
+    String reviewsCount = badgeText(cachedCounts != null ? cachedCounts.myReviewCount()
+        : (myReviews != null ? myReviews.size() : 0));
     GridGroup records = new GridGroup(a, page, "我的记录");
-    records.add("我的食记", "community-mine", "", R.drawable.ic_hub_note, "");
+    records.add("我的食记", "community-mine", "", R.drawable.ic_hub_note,
+        cachedCounts != null ? badgeText(cachedCounts.myPostCount()) : "");
     records.add("菜品点评", "mine-reviews", "", R.drawable.ic_hub_comment, reviewsCount);
-    records.add("餐厅点评", "venue-mine", "", R.drawable.ic_hub_store, "");
-    records.add("我的回复", "mine-review-replies", "1", R.drawable.ic_hub_reply, "");
+    records.add("餐厅点评", "venue-mine", "", R.drawable.ic_hub_store,
+        cachedCounts != null ? badgeText(cachedCounts.myVenueReviewCount()) : "");
+    records.add("我的回复", "mine-review-replies", "", R.drawable.ic_hub_reply,
+        cachedCounts != null ? badgeText(cachedCounts.myReplyCount()) : "");
     records.add("我的提交", "mine-submissions", "", R.drawable.ic_hub_upload, "");
 
-    long unread = a.repo.unreadCount();
+    long unread = cachedCounts != null ? cachedCounts.totalUnreadCount() : a.repo.unreadCount();
     GridGroup services = new GridGroup(a, page, "服务");
     services.add("消息信箱", "inbox", "", R.drawable.ic_hub_inbox, unread > 0 ? String.valueOf(unread) : "");
     services.add("建议与反馈", "feedback", "", R.drawable.ic_hub_feedback, "");
@@ -142,23 +147,23 @@ final class ProfileScreen {
       account.addRow(R.drawable.ic_hub_key, false, 0, "账号安全与注销", "account-lifecycle", "", "");
     }
 
-    // 图片缓存清理行
-    TextView cacheSize = account.addCustomRow(R.drawable.ic_hub_trash, false, 0, "清理图片缓存", () -> {
-      Ui.confirm(a, "清理图片缓存？", "仅清理本地图片缓存，不影响账号数据。", () -> {
-        a.request(null, null, a.repo::clearImageCache, () -> {
+    // 本地缓存清理行
+    TextView cacheSize = account.addCustomRow(R.drawable.ic_hub_trash, false, 0, "清理本地缓存", () -> {
+      Ui.confirm(a, "清理本地缓存？", "仅清理本地图片与离线数据缓存，不影响账号数据。", () -> {
+        a.request(null, null, a.repo::clearLocalCache, () -> {
           Ui.clearImages();
           Ui.resumeImages();
           TextView cs = page.findViewWithTag("profile-cache-size");
-          if (cs != null) cs.setText("0 MiB");
-          a.message("图片缓存已清理");
+          if (cs != null) cs.setText("0 MB");
+          a.message("本地缓存已清理");
         });
       });
     });
     cacheSize.setTag("profile-cache-size");
     long[] usage = {0};
-    a.read("image-cache-size", null, null,
-        () -> usage[0] = a.repo.imageCacheBytes(),
-        () -> cacheSize.setText(String.format(Locale.CHINA, "%.1f MiB", usage[0] / 1048576.0)),
+    a.read("local-cache-size", null, null,
+        () -> usage[0] = a.repo.totalLocalCacheBytes(),
+        () -> cacheSize.setText(cn.edu.bjtu.foodtime.domain.model.StorageFormats.formatBytes(usage[0])),
         () -> {});
 
     // 退出登录
@@ -180,72 +185,61 @@ final class ProfileScreen {
     doodles.addView(Ui.foodDoodle(a, 8, 0x55c9341e), new LinearLayout.LayoutParams(Ui.dp(a, 74), Ui.dp(a, 58)));
     page.addView(doodles);
 
-    // 异步加载各模块最新数字统计
-    loadProfileStatsAsync(a, page);
+    // 以本地缓存为主；仅首次或超过长效 TTL 时聚合拉取一次计数，或在点击刷新时强制同步
+    loadProfileStatsAsync(a, page, false);
   }
 
-  private static void loadProfileStatsAsync(MainActivity a, LinearLayout page) {
+  private static String badgeText(long count) {
+    return count <= 0L ? "" : (count > 999L ? "999+" : String.valueOf(count));
+  }
+
+  private static void applyProfileCounts(LinearLayout page, ProfileCounts counts) {
+    if (counts == null) return;
+    setBadge(page, "profile-count:favorite-dishes", counts.favoriteDishCount());
+    setBadge(page, "profile-count:community-favorites", counts.favoritePostCount());
+    setBadge(page, "profile-count:community-mine", counts.myPostCount());
+    setBadge(page, "profile-count:mine-reviews", counts.myReviewCount());
+    setBadge(page, "profile-count:venue-mine", counts.myVenueReviewCount());
+    setBadge(page, "profile-count:mine-review-replies", counts.myReplyCount());
+    setBadge(page, "profile-count:inbox", counts.totalUnreadCount());
+    TextView following = page.findViewWithTag("profile-following-count");
+    if (following != null) {
+      following.setText("关注 " + counts.followingCount());
+      following.setContentDescription("我的关注，" + counts.followingCount() + "人");
+    }
+    TextView follower = page.findViewWithTag("profile-follower-count");
+    if (follower != null) {
+      follower.setText("粉丝 " + counts.followerCount());
+      follower.setContentDescription("关注我的，" + counts.followerCount() + "人");
+    }
+  }
+
+  private static void setBadge(LinearLayout page, String tag, long count) {
+    TextView view = page.findViewWithTag(tag);
+    if (view == null) return;
+    if (count > 0L) {
+      view.setVisibility(View.VISIBLE);
+      view.setText(badgeText(count));
+    } else {
+      view.setVisibility(View.GONE);
+      view.setText("");
+    }
+  }
+
+  private static void loadProfileStatsAsync(MainActivity a, LinearLayout page, boolean forceRefresh) {
+    ProfileCounts cached = !forceRefresh ? a.repo.cachedProfileCounts() : null;
+    if (cached != null) {
+      applyProfileCounts(page, cached);
+      return;
+    }
     page.post(() -> {
       if (!page.isAttachedToWindow()) return;
-      // 1. 想吃清单总数
-      long[] favCount = {0};
-      a.read("profile-fav-count", null, null, () -> {
-        favCount[0] = a.repo.favoriteDishes(1).total();
+      ProfileCounts[] loaded = {null};
+      a.read("profile-counts", null, null, () -> {
+        loaded[0] = a.repo.profileCounts(forceRefresh);
       }, () -> {
-        if (favCount[0] > 0) {
-          TextView v = page.findViewWithTag("profile-count:favorite-dishes");
-          if (v != null) {
-            v.setVisibility(View.VISIBLE);
-            v.setText(String.valueOf(favCount[0]));
-          }
-        }
-      }, () -> {});
-
-      // 2. 帖子收藏数
-      long[] postFavCount = {0};
-      a.read("profile-post-fav-count", null, null, () -> {
-        a.repo.refresh(new ContentRequest(ContentRequest.Query.MY_COMMUNITY_FAVORITES, ""));
-        var pageData = a.repo.communityCollection(true);
-        postFavCount[0] = pageData != null ? pageData.total() : 0;
-      }, () -> {
-        if (postFavCount[0] > 0) {
-          TextView v = page.findViewWithTag("profile-count:community-favorites");
-          if (v != null) {
-            v.setVisibility(View.VISIBLE);
-            v.setText(String.valueOf(postFavCount[0]));
-          }
-        }
-      }, () -> {});
-
-      // 3. 我的食记数
-      long[] myPostsCount = {0};
-      a.read("profile-my-posts-count", null, null, () -> {
-        a.repo.refresh(new ContentRequest(ContentRequest.Query.MY_COMMUNITY_POSTS, ""));
-        var pageData = a.repo.communityCollection(false);
-        myPostsCount[0] = pageData != null ? pageData.total() : 0;
-      }, () -> {
-        if (myPostsCount[0] > 0) {
-          TextView v = page.findViewWithTag("profile-count:community-mine");
-          if (v != null) {
-            v.setVisibility(View.VISIBLE);
-            v.setText(String.valueOf(myPostsCount[0]));
-          }
-        }
-      }, () -> {});
-
-      // 4. 餐厅档口点评数
-      long[] venueReviewsCount = {0};
-      a.read("profile-venue-reviews-count", null, null, () -> {
-        a.repo.loadMyVenueReviews("", false, 1);
-        var venueReviews = a.repo.myVenueReviews();
-        venueReviewsCount[0] = venueReviews != null ? venueReviews.total() : 0;
-      }, () -> {
-        if (venueReviewsCount[0] > 0) {
-          TextView v = page.findViewWithTag("profile-count:venue-mine");
-          if (v != null) {
-            v.setVisibility(View.VISIBLE);
-            v.setText(String.valueOf(venueReviewsCount[0]));
-          }
+        if (loaded[0] != null) {
+          applyProfileCounts(page, loaded[0]);
         }
       }, () -> {});
     });
@@ -255,6 +249,24 @@ final class ProfileScreen {
     LinearLayout header = Ui.row(a);
     header.setGravity(Gravity.CENTER_VERTICAL);
     header.addView(Ui.title(a, "我的", 28), new LinearLayout.LayoutParams(0, -2, 1));
+
+    TextView refreshBtn = Ui.button(a, "刷新", false, () -> {
+      loadProfileStatsAsync(a, page, true);
+      TextView cs = page.findViewWithTag("profile-cache-size");
+      if (cs != null) {
+        long[] usage = {0};
+        a.read("local-cache-size", null, null,
+            () -> usage[0] = a.repo.totalLocalCacheBytes(),
+            () -> cs.setText(cn.edu.bjtu.foodtime.domain.model.StorageFormats.formatBytes(usage[0])),
+            () -> {});
+      }
+      a.message("正在同步最新数据");
+    });
+    refreshBtn.setTextSize(12);
+    refreshBtn.setMinHeight(Ui.dp(a, 32));
+    refreshBtn.setPadding(Ui.dp(a, 12), Ui.dp(a, 2), Ui.dp(a, 12), Ui.dp(a, 2));
+    refreshBtn.setTag("profile-refresh-counts");
+    header.addView(refreshBtn, new LinearLayout.LayoutParams(-2, -2));
 
     FrameLayout inbox = new FrameLayout(a);
     inbox.setClickable(true);

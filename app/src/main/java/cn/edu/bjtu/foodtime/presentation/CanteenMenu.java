@@ -87,7 +87,15 @@ final class CanteenMenu {
     info.setOnClickListener(v->activity.go("dishes",stall.id()));
     title.addView(info);group.addView(title);
   }
-  private void placeholder(LinearLayout group,String value){TextView state=Ui.text(activity,value,14,Design.MUTED);state.setMinHeight(Ui.dp(activity,100));state.setGravity(Gravity.CENTER_VERTICAL);group.addView(state);}
+  private void placeholder(LinearLayout group,String value){
+    if("加载中…".equals(value)){
+      LinearLayout sk=Ui.col(activity);
+      LoadingScreen.listSkeleton(activity,sk,"正在端上档口菜品…",1);
+      group.addView(sk,new LinearLayout.LayoutParams(-1,-2));
+      return;
+    }
+    TextView state=Ui.text(activity,value,14,Design.MUTED);state.setMinHeight(Ui.dp(activity,100));state.setGravity(Gravity.CENTER_VERTICAL);group.addView(state);
+  }
   private void pump(){
     if(detached||!host.isAttachedToWindow())return;
     while(inFlight<2&&!queue.isEmpty()){

@@ -101,7 +101,7 @@ final class CommunityScreen {
     body.removeAllViews();
     if(section.equals("community")){if(CommunityPinScreen.allowed(a))pinManagement(a,body,"");renderPins(a,body,next.pins());}
     if (next.loading()) {
-      Ui.empty(body, "正在加载食记…", "");
+      LoadingScreen.feedSkeleton(a, body, "正在加载食记…");
     } else if (next.failed()) {
       Ui.empty(body, "暂时无法加载食记", "检查网络后再试。");
       Ui.action(body, "重新加载", false, a::refreshCurrent);
@@ -159,7 +159,14 @@ final class CommunityScreen {
       row.addView(badge,blp);
       LinearLayout copy=Ui.col(a);
       TextView title=Ui.text(a,pin.title(),14,Design.INK);title.setTypeface(android.graphics.Typeface.create(Design.body(),android.graphics.Typeface.BOLD));title.setMaxLines(1);title.setEllipsize(TextUtils.TruncateAt.END);copy.addView(title);
-      copy.addView(Ui.text(a,"@"+pin.userDisplayName(),11,Design.MUTED));
+      TextView pinAuthor=Ui.text(a,"@"+pin.userDisplayName(),11,Design.MUTED);
+      if(!pin.userId().isBlank()){
+        pinAuthor.setPadding(0,Ui.dp(a,4),Ui.dp(a,10),Ui.dp(a,4));
+        pinAuthor.setFocusable(true);
+        pinAuthor.setContentDescription("查看 "+pin.userDisplayName()+" 的主页");
+        pinAuthor.setOnClickListener(v->a.go("community-author",pin.userId()));
+      }
+      copy.addView(pinAuthor);
       row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
       row.setBackground(Ui.ripple(a,Color.TRANSPARENT,0,8));row.setFocusable(true);row.setClickable(true);
       row.setTag("community-pinned-post:"+pin.id());
@@ -242,11 +249,18 @@ final class CommunityScreen {
     title.setText(SearchText.highlight(post.title(),keyword));
     title.setTypeface(android.graphics.Typeface.create(Design.body(),android.graphics.Typeface.BOLD));title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
     body.addView(title,new LinearLayout.LayoutParams(-1,-2));Ui.gap(body,7);
+    if(post.poll()!=null)CommunityPollUi.showCardChip(a,body,post.poll());
     if(!post.status().equals("approved")){body.addView(Ui.text(a,post.status().equals("rejected")?"未通过："+post.reviewReason():post.reviewStage().equals("manual_pending")?"待人工审核":"AI审核中",12,Design.RED));Ui.gap(body,6);}
     LinearLayout meta=Ui.row(a);
     meta.setGravity(Gravity.CENTER_VERTICAL);
     String author=post.userDisplayName().isBlank()?"校园干饭人":post.userDisplayName();
     TextView name=Ui.text(a,"@"+author,12,Design.MUTED);name.setSingleLine(true);name.setEllipsize(TextUtils.TruncateAt.END);
+    if(!post.userId().isBlank()){
+      name.setPadding(0,Ui.dp(a,4),Ui.dp(a,8),Ui.dp(a,4));
+      name.setFocusable(true);
+      name.setContentDescription("查看 "+author+" 的主页");
+      name.setOnClickListener(v->a.go("community-author",post.userId()));
+    }
     meta.addView(name,new LinearLayout.LayoutParams(0,-2,1));
     int likeColor=post.likedByMe()?Design.RED:Design.MUTED;
     TextView like=Ui.text(a,CommunityDiscussion.compactCount(post.likeCount()),12,likeColor);
@@ -284,6 +298,7 @@ final class CommunityScreen {
     copy.addView(Ui.title(a, post.title(), 22));
     Ui.gap(copy, 6);
     copy.addView(Ui.text(a, post.content(), 16, Design.INK));
+    CommunityPollUi.showDetailPoll(a, copy, post);
     if (post.linkedDish() != null) {
       var dish = post.linkedDish();
       Ui.gap(copy, 8);
@@ -357,17 +372,22 @@ final class CommunityScreen {
       return;
     }
     String name = post.userDisplayName().isBlank() ? "校园干饭人" : post.userDisplayName();
-    bar.addView(CommunityDiscussion.avatar(a, post.userAvatarUrl(), name, 32));
+    LinearLayout authorTap = Ui.row(a);
+    authorTap.setGravity(Gravity.CENTER_VERTICAL);
+    authorTap.addView(CommunityDiscussion.avatar(a, post.userAvatarUrl(), name, 32));
     TextView author = Ui.text(a, name, 16, Design.INK);
     author.setPadding(Ui.dp(a, 8), 0, Ui.dp(a, 6), 0);
     author.setSingleLine();
     author.setEllipsize(TextUtils.TruncateAt.END);
+    authorTap.addView(author, new LinearLayout.LayoutParams(0, -2, 1));
     if (!post.userId().isBlank()) {
-      author.setFocusable(true);
-      author.setContentDescription("查看 " + name + " 的作者主页");
-      author.setOnClickListener(view -> a.go("community-author", post.userId()));
+      authorTap.setFocusable(true);
+      authorTap.setClickable(true);
+      authorTap.setMinimumHeight(Ui.dp(a, 44));
+      authorTap.setContentDescription("查看 " + name + " 的作者主页");
+      authorTap.setOnClickListener(view -> a.go("community-author", post.userId()));
     }
-    bar.addView(author, new LinearLayout.LayoutParams(0, -2, 1));
+    bar.addView(authorTap, new LinearLayout.LayoutParams(0, -2, 1));
     User viewer = a.repo.currentUser();
 
     // 关注按钮（非作者本人时显示）
@@ -560,7 +580,6 @@ final class CommunityScreen {
   }
   static void savePhotos(MainActivity a,List<String> images){for(int i=0;i<9;i++)a.drafts.putString(photoKey(a,i),i<images.size()?images.get(i):"");a.redraw();}
   static void create(MainActivity a,LinearLayout page,MainActivity.Route route) {
-    a.heading(page,"02.2","写一页美食手账","分享真实的校园美食体验，审核通过后公开。");
     String ownerId=a.repo.currentUser()==null?"":a.repo.currentUser().id();
     String sessionKey=a.draftKey("draft-session");
     PostDraftStore.Draft restored=a.drafts.getBoolean(sessionKey,false)||ownerId.isBlank()
@@ -571,43 +590,251 @@ final class CommunityScreen {
       a.drafts.putString(a.draftKey("动态正文"),restored.content());
       a.drafts.putString(a.draftKey("linkedDishId"),restored.linkedDishId());
       for(int i=0;i<9;i++)a.drafts.putString(photoKey(a,i),i<restored.images().size()?restored.images().get(i):"");
+      CommunityPollUi.hydrate(a, restored.poll());
     }
+
+    // 顶部发帖提示条（呼应图一简洁提示风格，使用 Design 暖纸色调）
+    LinearLayout tipBar=Ui.row(a);
+    tipBar.setGravity(Gravity.CENTER_VERTICAL);
+    tipBar.setPadding(Ui.dp(a,12),Ui.dp(a,8),Ui.dp(a,12),Ui.dp(a,8));
+    tipBar.setBackground(Ui.shape(a,Design.ALT,Design.KRAFT_SOFT,10));
+    tipBar.addView(Ui.text(a,"校园美食广场：请文明发帖，分享真实校园体验",12,Design.GOLD),new LinearLayout.LayoutParams(-1,-2));
+    page.addView(tipBar,new LinearLayout.LayoutParams(-1,-2));
+    Ui.gap(page,10);
+
     if(restored!=null){
-      LinearLayout notice=Ui.card(page);
-      notice.addView(Ui.text(a,"已恢复草稿",14,Design.MUTED));
-      Ui.link(notice,"删除本机草稿",()->{PostDraftStore.delete(a,ownerId);a.clearDraft(a.route());a.redraw();});
+      LinearLayout notice=Ui.row(a);
+      notice.setGravity(Gravity.CENTER_VERTICAL);
+      notice.setPadding(Ui.dp(a,12),Ui.dp(a,8),Ui.dp(a,12),Ui.dp(a,8));
+      notice.setBackground(Ui.shape(a,Design.PAPER,Design.BORDER,10));
+      notice.addView(Ui.text(a,"已恢复草稿",13,Design.MUTED),new LinearLayout.LayoutParams(0,-2,1));
+      TextView drop=Ui.text(a,"删除本机草稿",13,Design.RED);
+      drop.setPadding(Ui.dp(a,8),Ui.dp(a,4),0,Ui.dp(a,4));
+      drop.setOnClickListener(v->{PostDraftStore.delete(a,ownerId);a.clearDraft(a.route());a.redraw();});
+      notice.addView(drop);
+      page.addView(notice,new LinearLayout.LayoutParams(-1,-2));
+      Ui.gap(page,10);
     }
+
+    // 顶部紧凑方形图片选择条
     photoEditor(a,page,false);
-    LinearLayout form=Ui.card(page);form.addView(Ui.title(a,"02 · 标题与心得",18));Ui.gap(form,12);
-    EditText title=Ui.field(form,"食记标题",false,false);title.setHint("标题，最多50字");title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(50)});
-    EditText content=Ui.field(form,"动态正文",false,true);content.setHint("正文，最多2000字");content.setMinLines(5);content.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
-    DishPickerScreen.show(a, form);
-    TextView error=Ui.text(a,"",13,Design.RED);form.addView(error);MainActivity.Route origin=a.route();
-    Ui.submit(form,"盖章发布",error,()->{
-      String dishId = a.drafts.getString(a.draftKey("linkedDishId"), "");
+
+    // 极简无边框写作区（保留 "食记标题" / "动态正文" 字段辅助标记及草稿自动绑定）
+    LinearLayout writingCard=Ui.col(a);
+    writingCard.setPadding(Ui.dp(a,14),Ui.dp(a,10),Ui.dp(a,14),Ui.dp(a,10));
+    writingCard.setBackground(Ui.shape(a,Design.PAPER,Design.BORDER,14));
+    page.addView(writingCard,new LinearLayout.LayoutParams(-1,-2));
+
+    EditText title=Ui.field(writingCard,"食记标题",false,false);
+    compactField(a,writingCard,title,17,true,"填写标题会有更多人看哦（最多50字）",50);
+
+    View titleDivider=new View(a);
+    titleDivider.setBackgroundColor(Design.BORDER);
+    writingCard.addView(titleDivider,new LinearLayout.LayoutParams(-1,Math.max(1,Ui.dp(a,1))));
+
+    EditText content=Ui.field(writingCard,"动态正文",false,true);
+    compactField(a,writingCard,content,15,false,"展开说说校园里的美味发现…（最多2000字）",2000);
+    content.setMinLines(5);
+
+    View toolDivider=new View(a);
+    toolDivider.setBackgroundColor(Design.BORDER);
+    writingCard.addView(toolDivider,new LinearLayout.LayoutParams(-1,Math.max(1,Ui.dp(a,1))));
+
+    // 图一中间工具栏：# 关联菜品 | 投票 | 表情
+    String linkedDishId=a.drafts.getString(a.draftKey("linkedDishId"),"");
+    String linkedDishName=a.drafts.getString(a.draftKey("linkedDishName"),"");
+    boolean dishOpen=a.drafts.getBoolean(a.draftKey("composer:dishOpen"),!linkedDishId.isBlank());
+    boolean emojiOpen=a.drafts.getBoolean(a.draftKey("composer:emojiOpen"),false);
+    CommunityPollInput confirmedPoll=CommunityPollUi.confirmedPoll(a);
+    boolean pollOpen=CommunityPollUi.isEditorOpen(a);
+
+    LinearLayout toolbar=Ui.row(a);
+    toolbar.setGravity(Gravity.CENTER_VERTICAL);
+    toolbar.setPadding(0,Ui.dp(a,8),0,Ui.dp(a,4));
+    TextView dishTool=toolbarChip(a,"# "+(linkedDishName.isBlank()?"关联菜品":linkedDishName),!linkedDishId.isBlank()||dishOpen,Design.BLUE,()->{
+      a.drafts.putBoolean(a.draftKey("composer:dishOpen"),!dishOpen);
+      a.redraw();
+    });
+    TextView pollTool=toolbarChip(a,confirmedPoll!=null&&!pollOpen?"‖ 编辑投票":"‖ 投票",pollOpen||confirmedPoll!=null,Design.BLUE,
+        ()->CommunityPollUi.toggleEditor(a));
+    LinearLayout.LayoutParams pollToolLp=new LinearLayout.LayoutParams(-2,-2);
+    pollToolLp.leftMargin=Ui.dp(a,12);
+    View toolSpacer=new View(a);
+    TextView emojiTool=toolbarChip(a,"☺ 表情",emojiOpen,Design.INK,()->{
+      a.drafts.putBoolean(a.draftKey("composer:emojiOpen"),!emojiOpen);
+      a.redraw();
+    });
+    toolbar.addView(dishTool);
+    toolbar.addView(pollTool,pollToolLp);
+    toolbar.addView(toolSpacer,new LinearLayout.LayoutParams(0,1,1));
+    toolbar.addView(emojiTool);
+    writingCard.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+
+    // 快捷表情选择抽屉
+    if(emojiOpen){
+      String[] emojis={"😋","🍜","🍲","🥟","🍰","🧋","👍","❤️","🔥","✨"};
+      LinearLayout emojiBar=Ui.row(a);
+      emojiBar.setPadding(Ui.dp(a,4),Ui.dp(a,8),Ui.dp(a,4),Ui.dp(a,6));
+      emojiBar.setBackground(Ui.shape(a,Design.ALT,Design.BORDER,10));
+      for(String emoji:emojis){
+        TextView item=Ui.text(a,emoji,18,Design.INK);
+        item.setGravity(Gravity.CENTER);
+        item.setPadding(Ui.dp(a,4),Ui.dp(a,6),Ui.dp(a,4),Ui.dp(a,6));
+        item.setOnClickListener(v->{
+          int pos=Math.max(0,content.getSelectionStart());
+          if(content.getText()!=null)content.getText().insert(pos,emoji);
+        });
+        emojiBar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+      }
+      LinearLayout.LayoutParams elp=new LinearLayout.LayoutParams(-1,-2);
+      elp.topMargin=Ui.dp(a,8);
+      page.addView(emojiBar,elp);
+    }
+
+    // 图二：点击「投票」后的内联「发起投票」/已添加投票摘要卡片
+    CommunityPollUi.renderComposer(a,page,false,false);
+
+    // 底部简洁分组设置区：# 关联菜品
+    Ui.gap(page,10);
+    LinearLayout groupCard=Ui.col(a);
+    groupCard.setPadding(Ui.dp(a,14),Ui.dp(a,10),Ui.dp(a,14),Ui.dp(a,10));
+    groupCard.setBackground(Ui.shape(a,Design.PAPER,Design.BORDER,14));
+    page.addView(groupCard,new LinearLayout.LayoutParams(-1,-2));
+
+    LinearLayout dishRow=Ui.row(a);
+    dishRow.setGravity(Gravity.CENTER_VERTICAL);
+    dishRow.setPadding(0,Ui.dp(a,4),0,Ui.dp(a,4));
+    TextView dishLabel=Ui.text(a,"# 关联菜品（可选）",14,Design.INK);
+    dishRow.addView(dishLabel,new LinearLayout.LayoutParams(0,-2,1));
+    String dishSummary=linkedDishName.isBlank()?(dishOpen?"收起 ▲":"选择食堂与菜品 ›"):linkedDishName+" ›";
+    dishRow.addView(Ui.text(a,dishSummary,13,linkedDishName.isBlank()?Design.MUTED:Design.BLUE));
+    dishRow.setOnClickListener(v->{
+      a.drafts.putBoolean(a.draftKey("composer:dishOpen"),!dishOpen);
+      a.redraw();
+    });
+    groupCard.addView(dishRow,new LinearLayout.LayoutParams(-1,-2));
+    if(dishOpen||!linkedDishId.isBlank()){
+      Ui.gap(groupCard,8);
+      DishPickerScreen.show(a,groupCard,a::redraw);
+    }
+
+    // 底部发布操作区
+    Ui.gap(page,12);
+    TextView error=Ui.text(a,"",13,Design.RED);
+    page.addView(error);
+    MainActivity.Route origin=a.route();
+    Ui.submit(page,"盖章发布",error,()->{
+      String dishId=a.drafts.getString(a.draftKey("linkedDishId"),"");
       String heading=Validation.text(title.getText().toString(),50,"标题"),body=Validation.text(content.getText().toString(),2000,"正文");
-      List<String> photos=selectedPhotos(a);if(photos.isEmpty())throw new IllegalArgumentException("请添加至少1张图片");
+      List<String> photos=selectedPhotos(a);
+      CommunityPollInput poll=CommunityPollUi.confirmedPoll(a);
+      if(photos.isEmpty()&&poll==null)throw new IllegalArgumentException("请添加至少1张图片，或添加一个投票");
+      String pollPrint=poll==null?"":poll.question()+":"+String.join(",",poll.options());
       String fingerprint=heading+"\n"+body+"\n"+String.join("|",photos)
-          +(dishId.isBlank()?"":"\n"+dishId),key=a.draftKey("requestId");
+          +(dishId.isBlank()?"":"\n"+dishId)+(pollPrint.isEmpty()?"":"\n"+pollPrint),key=a.draftKey("requestId");
       if(!fingerprint.equals(a.drafts.getString(a.draftKey("payload"),""))){a.drafts.putString(key,UUID.randomUUID().toString());a.drafts.putString(a.draftKey("payload"),fingerprint);}
       String requestId=a.drafts.getString(key);
-      return ()->a.repo.submitCommunityPost(heading,body,photos,requestId,dishId);
+      return ()->a.repo.submitCommunityPost(heading,body,photos,requestId,dishId,poll);
     },()->{if(!ownerId.isBlank())PostDraftStore.delete(a,ownerId);a.clearDraft(origin);a.back();a.message("食记已提交审核，可在我的食记查看进度");});
+  }
+
+  private static void compactField(MainActivity a,LinearLayout parent,EditText field,int textSizeSp,boolean bold,String hint,int maxLen) {
+    int count=parent.getChildCount();
+    if(count>=4){
+      parent.getChildAt(count-4).setVisibility(View.GONE);
+      parent.getChildAt(count-3).setVisibility(View.GONE);
+      parent.getChildAt(count-1).setVisibility(View.GONE);
+    }
+    field.setBackground(null);
+    field.setPadding(0,Ui.dp(a,8),0,Ui.dp(a,8));
+    field.setTextSize(textSizeSp);
+    if(bold)field.setTypeface(android.graphics.Typeface.create(Design.body(),android.graphics.Typeface.BOLD));
+    field.setHint(hint);
+    field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maxLen)});
+  }
+
+  private static TextView toolbarChip(MainActivity a,String label,boolean active,int activeColor,Runnable action) {
+    TextView chip=Ui.text(a,label,13,active?activeColor:Design.MUTED);
+    chip.setPadding(Ui.dp(a,10),Ui.dp(a,6),Ui.dp(a,10),Ui.dp(a,6));
+    chip.setMinHeight(Ui.dp(a,36));
+    chip.setGravity(Gravity.CENTER);
+    chip.setBackground(Ui.ripple(a,active?Design.ALT:Design.PAPER,active?activeColor:Design.BORDER,18));
+    if(active)chip.setTypeface(android.graphics.Typeface.create(Design.body(),android.graphics.Typeface.BOLD));
+    chip.setOnClickListener(v->action.run());
+    return chip;
   }
 
   static void photoEditor(MainActivity a,LinearLayout page,boolean optional) {
     List<String> selected=selectedPhotos(a);
-    LinearLayout photo=Ui.card(page);photo.addView(Ui.title(a,"01 · 美食实拍 "+selected.size()+"/9",18));Ui.gap(photo,10);
+    LinearLayout photo=Ui.col(a);
+    photo.setPadding(Ui.dp(a,12),Ui.dp(a,10),Ui.dp(a,12),Ui.dp(a,10));
+    photo.setBackground(Ui.shape(a,Design.PAPER,Design.BORDER,14));
+    LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);
+    cardLp.bottomMargin=Ui.dp(a,10);
+    page.addView(photo,cardLp);
+
+    HorizontalScrollView scroller=new HorizontalScrollView(a);
+    scroller.setHorizontalScrollBarEnabled(false);
+    LinearLayout strip=Ui.row(a);
+    scroller.addView(strip);
+    photo.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
+
+    int tileSize=Ui.dp(a,96);
     for(int i=0;i<selected.size();i++){
-      int index=i;String path=selected.get(i);LinearLayout item=Ui.col(a);
-      item.addView(Ui.image(a,path,(i==0?"封面":"配图 "+(i+1)),true),new LinearLayout.LayoutParams(-1,-2));
+      int index=i;String path=selected.get(i);
+      LinearLayout tileWrap=Ui.col(a);
+      tileWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+      FrameLayout thumbBox=new FrameLayout(a);
+      thumbBox.setBackground(Ui.shape(a,Design.ALT,Design.BORDER,10));
+      thumbBox.addView(Ui.image(a,path,(i==0?"封面":"配图 "+(i+1)),true),new FrameLayout.LayoutParams(tileSize,tileSize));
+      TextView tag=Ui.text(a,i==0?"封面":("#"+(i+1)),10,Color.WHITE);
+      tag.setPadding(Ui.dp(a,5),Ui.dp(a,2),Ui.dp(a,5),Ui.dp(a,2));
+      tag.setBackground(Ui.shape(a,0xB3000000,0,6));
+      FrameLayout.LayoutParams tagLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
+      tagLp.setMargins(Ui.dp(a,4),Ui.dp(a,4),0,0);
+      thumbBox.addView(tag,tagLp);
+      tileWrap.addView(thumbBox,new LinearLayout.LayoutParams(tileSize,tileSize));
+
       LinearLayout controls=Ui.row(a);
-      if(i>0)controls.addView(Ui.button(a,"前移",false,()->{List<String> order=new ArrayList<>(selected);Collections.swap(order,index,index-1);savePhotos(a,order);}));
-      controls.addView(Ui.button(a,"移除",false,()->{List<String> order=new ArrayList<>(selected);order.remove(index);a.discardPhoto(path);savePhotos(a,order);}));
-      item.addView(controls);photo.addView(item);Ui.gap(photo,8);
+      controls.setGravity(Gravity.CENTER);
+      if(i>0){
+        TextView move=Ui.text(a,"前移",11,Design.INK);
+        move.setPadding(Ui.dp(a,6),Ui.dp(a,6),Ui.dp(a,6),Ui.dp(a,6));
+        move.setOnClickListener(v->{List<String> order=new ArrayList<>(selected);Collections.swap(order,index,index-1);savePhotos(a,order);});
+        controls.addView(move);
+      }
+      TextView remove=Ui.text(a,"移除",11,Design.RED);
+      remove.setPadding(Ui.dp(a,6),Ui.dp(a,6),Ui.dp(a,6),Ui.dp(a,6));
+      remove.setOnClickListener(v->{List<String> order=new ArrayList<>(selected);order.remove(index);a.discardPhoto(path);savePhotos(a,order);});
+      controls.addView(remove);
+      tileWrap.addView(controls);
+
+      LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(-2,-2);
+      tlp.rightMargin=Ui.dp(a,10);
+      strip.addView(tileWrap,tlp);
     }
-    if(selected.size()<9)Ui.action(photo,"选择照片（可多选）",false,a::pickCommunityPhotos);
-    photo.addView(Ui.text(a,optional?"转发帖可不配图，最多9张；首张为封面。":"1–9张图片，首张为封面；可前移调整顺序。",12,Design.MUTED));
+
+    if(selected.size()<9){
+      LinearLayout addTile=Ui.col(a);
+      addTile.setGravity(Gravity.CENTER);
+      addTile.setBackground(Ui.ripple(a,Design.ALT,Design.BORDER,10));
+      addTile.setContentDescription("选择照片（可多选）");
+      addTile.setOnClickListener(v->a.pickCommunityPhotos());
+      TextView plus=Ui.text(a,"+",24,Design.MUTED);
+      plus.setGravity(Gravity.CENTER);
+      TextView hint=Ui.text(a,selected.isEmpty()?"添加图片":(selected.size()+"/9"),11,Design.MUTED);
+      hint.setGravity(Gravity.CENTER);
+      addTile.addView(plus);
+      addTile.addView(hint);
+      strip.addView(addTile,new LinearLayout.LayoutParams(tileSize,tileSize));
+    }
+
+    Ui.gap(photo,6);
+    boolean hasPoll=CommunityPollUi.confirmedPoll(a)!=null||CommunityPollUi.isEditorOpen(a);
+    String caption=optional
+        ?"转发帖可不配图，最多 9 张；首张为封面。"
+        :(hasPoll?"已附带投票，可直接无图发布或补充实拍（"+selected.size()+"/9）。":"1–9 张实拍图，首张为封面；附投票时可不传图。");
+    photo.addView(Ui.text(a,caption,12,Design.MUTED));
   }
 
   private static String format(long value) {

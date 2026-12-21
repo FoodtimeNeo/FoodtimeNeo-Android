@@ -43,6 +43,14 @@ final class CatalogDiskCache {
     finally{if(temporary!=null)temporary.delete();}
   }
   synchronized void remove(String key){file(key).delete();}
+  synchronized long size(){
+    File[] files=directory.listFiles((dir,name)->name.endsWith(".catalog"));if(files==null)return 0L;
+    long bytes=0L;for(File file:files)bytes+=file.length();return bytes;
+  }
+  synchronized void clear(){
+    File[] files=directory.listFiles();if(files==null)return;
+    for(File file:files)if(file.getName().endsWith(".catalog")||file.getName().endsWith(".tmp"))file.delete();
+  }
   private synchronized void prune(){
     File[] files=directory.listFiles((dir,name)->name.endsWith(".catalog"));if(files==null)return;
     long bytes=0;for(File file:files)bytes+=file.length();

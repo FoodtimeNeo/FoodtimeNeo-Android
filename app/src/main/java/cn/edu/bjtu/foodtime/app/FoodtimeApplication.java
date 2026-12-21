@@ -22,6 +22,7 @@ public final class FoodtimeApplication extends Application implements Repository
         new HttpTransport(BuildConfig.API_BASE_URL,cookies,BuildConfig.DEBUG),BuildConfig.COMMUNITY_PROTOTYPE_ENABLED)
         .withImageCache(new java.io.File(getCacheDir(),"media-v2"))
         .withCatalogCache(new java.io.File(getCacheDir(),"public-catalog-v1"))
+        .withDataCache(new java.io.File(getCacheDir(),"user-data-v1"))
         .withUploadDirectory(getFilesDir());
   }
 

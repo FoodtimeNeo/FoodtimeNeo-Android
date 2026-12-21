@@ -12,7 +12,9 @@ final class PublicCatalogCache {
   private final Map<String,Boolean> media=Collections.synchronizedMap(new LinkedHashMap<>(16,.75f,true){
     @Override protected boolean removeEldestEntry(Map.Entry<String,Boolean> entry){return size()>4096;}
   });
-  PublicCatalogCache(String namespace,File directory){this.namespace=namespace;store=new CatalogDiskCache(directory,32L*1024*1024);}
+  PublicCatalogCache(String namespace,File directory){this.namespace=namespace;store=new CatalogDiskCache(directory,128_000_000L);}
+  long size(){return store.size();}
+  void clear(){media.clear();store.clear();}
   static boolean eligible(String method,String path){
     if(!"GET".equals(method)||path.contains("#")||path.contains("\\"))return false;
     String resource=path.split("\\?",2)[0];

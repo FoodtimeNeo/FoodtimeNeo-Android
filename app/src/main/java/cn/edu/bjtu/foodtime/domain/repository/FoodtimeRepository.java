@@ -27,8 +27,26 @@ public interface FoodtimeRepository extends AuthRepository, CatalogRepository, V
   default ImageResource loadImageResource(String reference) { return new ImageResource(loadImage(reference),false,0,""); }
   default boolean requiresImageValidation(String reference) { return false; }
   default String imageIdentity() { var user=currentUser();return user==null?"guest":user.id()+":"+user.role(); }
+  record ProfileCounts(
+      long followingCount,
+      long followerCount,
+      long favoriteDishCount,
+      long favoritePostCount,
+      long myPostCount,
+      long myReviewCount,
+      long myVenueReviewCount,
+      long myReplyCount,
+      long unreadNoticeCount,
+      long unreadMessageCount,
+      long unreadDirectMessageCount,
+      long totalUnreadCount,
+      long cachedAtMs) {}
+  default ProfileCounts cachedProfileCounts() { return null; }
+  default ProfileCounts profileCounts(boolean forceRefresh) { return cachedProfileCounts(); }
   default long imageCacheBytes() { return 0; }
   default void clearImageCache() {}
+  default long totalLocalCacheBytes() { return imageCacheBytes(); }
+  default void clearLocalCache() { clearImageCache(); }
   /** Cached, account-scoped superadmin overview; null until a real refresh succeeds. */
   default AdminDashboard adminDashboard() { return null; }
   default DailyRecommendations dailyRecommendations() { return null; }
@@ -62,6 +80,13 @@ public interface FoodtimeRepository extends AuthRepository, CatalogRepository, V
   default void submitCommunityPost(String title,String content,List<String> images,String clientRequestId,String dishId) {
     if (!dishId.isBlank()) throw new UnsupportedOperationException();
     submitCommunityPost(title,content,images,clientRequestId);
+  }
+  default void submitCommunityPost(String title,String content,List<String> images,String clientRequestId,String dishId,CommunityPollInput poll) {
+    if (poll != null) throw new UnsupportedOperationException();
+    submitCommunityPost(title,content,images,clientRequestId,dishId);
+  }
+  default CommunityPoll voteCommunityPoll(String postId, String optionId) {
+    throw new UnsupportedOperationException("此数据源不支持投票");
   }
   default void loadMoreCommunityPosts(){throw new UnsupportedOperationException();}
   default boolean hasMoreCommunityPosts(){return false;}
@@ -101,17 +126,34 @@ public interface FoodtimeRepository extends AuthRepository, CatalogRepository, V
     throw new UnsupportedOperationException("此数据源不支持收藏");
   }
   /** Announcement inbox, newest first. Refreshed by ContentRequest NOTICES on a worker. */
-  record AdminNotice(String id,String title,String content,NoticeSchedule schedule,String status) {
+  record AdminNotice(String id,String title,String content,NoticeSchedule schedule,String status,
+      String recalledAt,String rolloutState,int rolloutDispatched,int rolloutTotal,String serverLoadLevel) {
+    public AdminNotice(String id,String title,String content,NoticeSchedule schedule,String status) {
+      this(id,title,content,schedule,status,"","",0,0,"");
+    }
     public AdminNotice(String id,String title,String content){this(id,title,content,new NoticeSchedule("","","","",false,true,false),"paused");}
   }
   record AdminNoticePage(List<AdminNotice> items,long total) {}
   default AdminNoticePage adminNotices(int page,String query) { throw new UnsupportedOperationException(); }
   default AdminNotice adminNotice(String id) { throw new UnsupportedOperationException(); }
+  default AdminNotice recallAdminNotice(String id) { throw new UnsupportedOperationException(); }
   default String noticeSetting() { throw new UnsupportedOperationException(); }
   default void setNoticeSetting(String id) { throw new UnsupportedOperationException(); }
   default AdminNotice saveNotice(String id,String content) { throw new UnsupportedOperationException(); }
   default AdminNotice saveNotice(String id,String content,NoticeSchedule schedule) {throw new UnsupportedOperationException();}
   default AdminNotice saveNoticeSchedule(String id,NoticeSchedule schedule) {throw new UnsupportedOperationException();}
+  interface RealtimeListener {
+    default void onNoticeSnapshot(List<Notice> activeNotices, List<String> recalledIds, long unreadCount, long serverTimeMs) {}
+    default void onNoticePush(Notice notice, long unreadCount, long serverTimeMs, boolean suppressed) {}
+    default void onNoticeRecall(String noticeId, long unreadCount, long serverTimeMs) {}
+    default void onDirectMessage(DirectMessage message) {}
+    default void onDirectUnread(long unreadCount) {}
+    default void onRealtimeStatus(boolean wsConnected) {}
+  }
+  default void startRealtime() {}
+  default void stopRealtime() {}
+  default boolean isDirectWebSocketConnected() { return false; }
+  default AutoCloseable addRealtimeListener(RealtimeListener listener) { return () -> {}; }
   default NoticePage notices() { return NoticePage.empty(); }
   default void loadMoreNotices() { throw new UnsupportedOperationException(); }
   /** Personal system messages, newest first. Refreshed by ContentRequest MESSAGES on a worker. */

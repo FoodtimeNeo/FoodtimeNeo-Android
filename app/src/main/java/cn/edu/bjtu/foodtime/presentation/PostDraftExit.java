@@ -13,7 +13,8 @@ final class PostDraftExit {
     boolean content = !activity.drafts.getString(activity.draftKey("食记标题"), "").isBlank()
         || !activity.drafts.getString(activity.draftKey("动态正文"), "").isBlank()
         || !activity.drafts.getString(activity.draftKey("linkedDishId"), "").isBlank()
-        || !CommunityScreen.selectedPhotos(activity).isEmpty();
+        || !CommunityScreen.selectedPhotos(activity).isEmpty()
+        || CommunityPollUi.hasPollDraft(activity);
     if (!content && PostDraftStore.load(activity, owner) == null) return false;
     if (dialog != null) return true;
     MainActivity.Route origin = activity.route();
@@ -33,7 +34,8 @@ final class PostDraftExit {
           activity.drafts.getString(activity.draftKey("食记标题"), ""),
           activity.drafts.getString(activity.draftKey("动态正文"), ""),
           activity.drafts.getString(activity.draftKey("linkedDishId"), ""),
-          CommunityScreen.selectedPhotos(activity));
+          CommunityScreen.selectedPhotos(activity),
+          CommunityPollUi.savedDraftPoll(activity));
       if (!saved) {
         activity.message("草稿保存失败，请清理本机空间后重试；当前内容仍保留");
         return;

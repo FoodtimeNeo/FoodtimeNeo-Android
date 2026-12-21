@@ -29,7 +29,7 @@ final class ReportManagementUi {
     }
   }
   static String outcome(String value) {return switch(value){case "upheld" -> "成立";case "not_upheld","rejected" -> "不成立";default -> value;};}
-  static String type(String value) {return switch(value){case "post" -> "食记";case "comment" -> "评论";case "message" -> "私信";default -> value;};}
+  static String type(String value) {return switch(value){case "post" -> "食记";case "comment" -> "评论";case "message" -> "私信";case "user" -> "用户";default -> value;};}
   static AlertDialog form(MainActivity a,String title,LinearLayout form) {
     var scroll=new android.widget.ScrollView(a);scroll.setFillViewport(true);scroll.addView(form);
     form.setPadding(Ui.dp(a,16),Ui.dp(a,12),Ui.dp(a,16),Ui.dp(a,12));

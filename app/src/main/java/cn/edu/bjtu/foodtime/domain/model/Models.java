@@ -306,14 +306,34 @@ public final class Models {
   }
   public record CommunityImage(String url,int width,int height) {}
   public record LinkedDish(String id, String name) {}
-  public record CommunityAuthor(String id, String displayName, String avatarUrl) {}
+  public record CommunityAuthor(String id, String displayName, String avatarUrl, long followerCount, boolean blockedByMe) {
+    public CommunityAuthor(String id, String displayName, String avatarUrl) {
+      this(id, displayName, avatarUrl, 0L, false);
+    }
+  }
+  public record CommunityPollOption(String id, String label, int sortOrder, Long voteCount, Double percentage) {}
+  public record CommunityPoll(String id, String question, long totalVotes, boolean resultsVisible, String myOptionId,
+      List<CommunityPollOption> options) {
+    public CommunityPoll { options = options == null ? List.of() : List.copyOf(options); }
+  }
+  public record CommunityPollInput(String question, List<String> options) {
+    public CommunityPollInput { options = options == null ? List.of() : List.copyOf(options); }
+  }
   public record CommunityFeedSlice(List<CommunityPost> items, long total, String nextCursor) {
     public CommunityFeedSlice { items = List.copyOf(items); }
   }
   public record CommunityPost(String id,String userId,String userDisplayName,String content,List<String> imageUrls,
       long likeCount,long commentCount,int repostCount,String repostOfId,String repostAuthor,String repostContent,
       boolean likedByMe,boolean favoritedByMe,String status,String reviewReason,long createdAt,
-      String title,String userAvatarUrl,List<CommunityImage> images,long favoriteCount,String reviewStage,LinkedDish linkedDish,long viewCount,long contentRevision,long editedAt) {
+      String title,String userAvatarUrl,List<CommunityImage> images,long favoriteCount,String reviewStage,LinkedDish linkedDish,long viewCount,long contentRevision,long editedAt,
+      CommunityPoll poll,boolean pollLocked) {
+    public CommunityPost(String id,String userId,String userDisplayName,String content,List<String> imageUrls,
+        long likeCount,long commentCount,int repostCount,String repostOfId,String repostAuthor,String repostContent,
+        boolean likedByMe,boolean favoritedByMe,String status,String reviewReason,long createdAt,
+        String title,String userAvatarUrl,List<CommunityImage> images,long favoriteCount,String reviewStage,LinkedDish linkedDish,long viewCount,long contentRevision,long editedAt) {
+      this(id,userId,userDisplayName,content,imageUrls,likeCount,commentCount,repostCount,repostOfId,repostAuthor,repostContent,
+          likedByMe,favoritedByMe,status,reviewReason,createdAt,title,userAvatarUrl,images,favoriteCount,reviewStage,linkedDish,viewCount,contentRevision,editedAt,null,false);
+    }
     public CommunityPost(String id,String userId,String userDisplayName,String content,List<String> imageUrls,
         long likeCount,long commentCount,int repostCount,String repostOfId,String repostAuthor,String repostContent,
         boolean likedByMe,boolean favoritedByMe,String status,String reviewReason,long createdAt,
@@ -341,6 +361,11 @@ public final class Models {
         String title,String userAvatarUrl,List<CommunityImage> images,long favoriteCount,String reviewStage) {
       this(id,userId,userDisplayName,content,imageUrls,likeCount,commentCount,repostCount,repostOfId,repostAuthor,repostContent,
           likedByMe,favoritedByMe,status,reviewReason,createdAt,title,userAvatarUrl,images,favoriteCount,reviewStage,null);
+    }
+    public CommunityPost withPoll(CommunityPoll updatedPoll) {
+      return new CommunityPost(id,userId,userDisplayName,content,imageUrls,likeCount,commentCount,repostCount,repostOfId,repostAuthor,repostContent,
+          likedByMe,favoritedByMe,status,reviewReason,createdAt,title,userAvatarUrl,images,favoriteCount,reviewStage,linkedDish,viewCount,contentRevision,editedAt,
+          updatedPoll,pollLocked);
     }
   }
 
@@ -378,7 +403,11 @@ public final class Models {
   /** Follow relation state plus the target's follower count. */
   public record FollowState(boolean followed, long followerCount) {}
 
-  public record Notice(String id, String content, long publishedAt,boolean isUpdate) {
+  public record Notice(String id, String content, long publishedAt, boolean isUpdate,
+      long displayStartsAt, long displayEndsAt, long recalledAt, boolean enabled) {
+    public Notice(String id, String content, long publishedAt, boolean isUpdate) {
+      this(id, content, publishedAt, isUpdate, publishedAt, 0L, 0L, true);
+    }
     public Notice(String id,String content,long publishedAt){this(id,content,publishedAt,false);}
     /** Compatibility for older test fixtures only; production uses content. */
     public Notice(String id,String title,String body,long publishedAt) {

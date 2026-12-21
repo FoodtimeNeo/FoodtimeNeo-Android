@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
   private final List<Runnable> deferredReads=new ArrayList<>();
   private final android.os.Handler noticeUi=new android.os.Handler(android.os.Looper.getMainLooper());
   private String noticeErrorShown="";
+  private AutoCloseable realtimeSubscription;
   private final NotificationPermission notificationPermission = new NotificationPermission();
   private cn.edu.bjtu.foodtime.domain.notification.NotificationOpenTarget incomingNotification;
   private String incomingPost = "";
@@ -394,6 +395,8 @@ public class MainActivity extends Activity {
     NotificationEventReminders.configure(this, repo.currentUser().id());
     NotificationEventReminders.ensureScheduled(this);
     NotificationEventReminders.initialize(this,repo,inboxWorker);
+    attachRealtime();
+    repo.startRealtime();
     loginNotices.check(repo,inboxWorker);
     render();
     updateCheckPending = true;
@@ -1108,10 +1111,28 @@ public class MainActivity extends Activity {
     bar.addView(back,new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,48)));
     Conversation conversation=repo.conversation(route().id());
     String name=conversation==null?"私信":conversation.other().displayName();
-    TextView title=Ui.title(this,name.isBlank()?"同学":name,20);
+    String peerName=name.isBlank()?"同学":name;
+    LinearLayout peerRow=Ui.row(this);
+    peerRow.setGravity(Gravity.CENTER);
+    if (conversation != null) {
+      peerRow.addView(CommunityDiscussion.avatar(this, conversation.other().avatarUrl(), peerName, 26));
+      Ui.gap(peerRow, 8);
+    }
+    TextView title=Ui.title(this,peerName,18);
     title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    title.setGravity(Gravity.CENTER);
-    bar.addView(title,new LinearLayout.LayoutParams(0,Ui.dp(this,48),1));
+    peerRow.addView(title);
+    if (repo.isDirectWebSocketConnected()) {
+      Ui.gap(peerRow, 6);
+      TextView dot=Ui.text(this,"●",10,Design.GREEN);
+      dot.setContentDescription("实时已连接");
+      peerRow.addView(dot);
+    }
+    if (conversation != null && !conversation.other().id().isBlank()) {
+      peerRow.setClickable(true);
+      peerRow.setFocusable(true);
+      peerRow.setOnClickListener(v -> go("community-author", conversation.other().id()));
+    }
+    bar.addView(peerRow,new LinearLayout.LayoutParams(0,Ui.dp(this,48),1));
     TextView refresh=Ui.button(this,"↻",false,()->{});
     refresh.setContentDescription("刷新私信");
     refresh.setOnClickListener(v->read("chat-header-refresh:"+route().id(),v,null,
@@ -1533,14 +1554,10 @@ public class MainActivity extends Activity {
     return e instanceof RepositoryException failure&&failure.retryAfterSeconds()>0?message+"；"+failure.retryAfterSeconds()+"秒后重试":message;
   }
   private static String formatBytes(long bytes) {
-    if(bytes<1024)return bytes+" B";
-    if(bytes<1024*1024)return String.format(Locale.CHINA,"%.1f KB",bytes/1024.0);
-    return String.format(Locale.CHINA,"%.1f MB",bytes/1048576.0);
+    return cn.edu.bjtu.foodtime.domain.model.StorageFormats.formatBytes(bytes);
   }
   private static String formatSpeed(long bytesPerSecond) {
-    if(bytesPerSecond<1024)return bytesPerSecond+" B/s";
-    if(bytesPerSecond<1024*1024)return String.format(Locale.CHINA,"%.0f KB/s",bytesPerSecond/1024.0);
-    return String.format(Locale.CHINA,"%.1f MB/s",bytesPerSecond/1048576.0);
+    return cn.edu.bjtu.foodtime.domain.model.StorageFormats.formatSpeed(bytesPerSecond);
   }
   public void clearDraft(Route route) {
     String prefix=route.kind()+":"+route.id()+":";
@@ -1555,6 +1572,8 @@ public class MainActivity extends Activity {
   }
   public void signedOut() {clearNavigation();showAuth(false);}
   private void clearNavigation() {
+    detachRealtime();
+    repo.stopRealtime();
     postDraftExit.close();
     if(accountActionConfirmation!=null){accountActionConfirmation.dismiss();accountActionConfirmation=null;}
     feedbackDocuments.reset();
@@ -1621,5 +1640,72 @@ public class MainActivity extends Activity {
   }
   @Override protected void onPause() { super.onPause();foreground=false;searchLocation.pause();if(communityPager!=null)communityPager.cancelSwipe();resumeNavigation=navigationLoading||tab.equals("dashboard");cancelNavigation();Ui.pauseImages(); }
   @Override public void onTrimMemory(int level) {super.onTrimMemory(level);if(level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW||level==android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL||level>=android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)Ui.trimImages();}
-  @Override protected void onDestroy() {if(coldStartSplash!=null)coldStartSplash.close();postDraftExit.close();notificationPermission.clear();searchLocation.clear();if(accountActionConfirmation!=null)accountActionConfirmation.dismiss();if(updatePrompt!=null){updatePrompt.dismiss();updatePrompt=null;}if(updateProgress!=null){updateProgress.dismiss();updateProgress=null;}if(activeDownloader!=null)activeDownloader.cancel();updateWorker.shutdownNow();if(passwordRecovery!=null)passwordRecovery.close();if(feedbackDocuments!=null)feedbackDocuments.close();++generation;cancelNavigation();navigationWorker.shutdownNow();statisticsWorker.shutdownNow();noticeUi.removeCallbacksAndMessages(null);if(loginNotices!=null)loginNotices.detach(this);if(loginNoticeDialog!=null)loginNoticeDialog.dialog.dismiss();deferredCompletion=null;deferredReads.clear();reads.clear();super.onDestroy();}
+  private void attachRealtime() {
+    detachRealtime();
+    realtimeSubscription = repo.addRealtimeListener(new FoodtimeRepository.RealtimeListener() {
+      @Override public void onNoticeSnapshot(List<Notice> activeNotices, List<String> recalledIds, long unreadCount, long serverTimeMs) {
+        if (loginNotices != null) loginNotices.onSseSnapshot(activeNotices, recalledIds, serverTimeMs);
+        noticeUi.post(() -> {
+          ProfileScreen.updateUnreadBadge(MainActivity.this);
+          if ("inbox".equals(route().kind())) refreshContent();
+        });
+      }
+      @Override public void onNoticePush(Notice notice, long unreadCount, long serverTimeMs, boolean suppressed) {
+        if (loginNotices != null) loginNotices.onSsePush(notice, serverTimeMs, suppressed);
+        noticeUi.post(() -> {
+          ProfileScreen.updateUnreadBadge(MainActivity.this);
+          if ("inbox".equals(route().kind())) {
+            read("sse-notice-list", null, new TextView(MainActivity.this),
+                () -> repo.refresh(new ContentRequest(ContentRequest.Query.NOTICES, "")),
+                MainActivity.this::refreshContent, () -> {});
+          }
+        });
+      }
+      @Override public void onNoticeRecall(String noticeId, long unreadCount, long serverTimeMs) {
+        if (loginNotices != null) loginNotices.onSseRecall(noticeId, serverTimeMs);
+        noticeUi.post(() -> {
+          ProfileScreen.updateUnreadBadge(MainActivity.this);
+          if ("inbox".equals(route().kind())) refreshContent();
+        });
+      }
+      @Override public void onDirectMessage(cn.edu.bjtu.foodtime.domain.model.Models.DirectMessage message) {
+        noticeUi.post(() -> {
+          ProfileScreen.updateUnreadBadge(MainActivity.this);
+          InboxScreen.updateDirectBadge(MainActivity.this);
+          Route current = route();
+          if ("direct-chat".equals(current.kind()) && current.id().equals(message.conversationId())) {
+            refreshContent();
+            if (scroll != null) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+          } else if ("inbox".equals(current.kind())) {
+            read("ws-inbox-chats", null, new TextView(MainActivity.this),
+                () -> repo.refresh(new ContentRequest(ContentRequest.Query.CONVERSATIONS, "")),
+                MainActivity.this::refreshContent, () -> {});
+          }
+        });
+      }
+      @Override public void onDirectUnread(long unreadCount) {
+        noticeUi.post(() -> {
+          ProfileScreen.updateUnreadBadge(MainActivity.this);
+          InboxScreen.updateDirectBadge(MainActivity.this);
+        });
+      }
+      @Override public void onRealtimeStatus(boolean wsConnected) {
+        noticeUi.post(() -> {
+          if ("direct-chat".equals(route().kind())) {
+            if (header != null) { header.removeAllViews(); buildChatHeader(); }
+            refreshContent();
+          }
+        });
+      }
+    });
+  }
+
+  private void detachRealtime() {
+    if (realtimeSubscription != null) {
+      try { realtimeSubscription.close(); } catch (Exception ignored) {}
+      realtimeSubscription = null;
+    }
+  }
+
+  @Override protected void onDestroy() {detachRealtime();repo.stopRealtime();if(coldStartSplash!=null)coldStartSplash.close();postDraftExit.close();notificationPermission.clear();searchLocation.clear();if(accountActionConfirmation!=null)accountActionConfirmation.dismiss();if(updatePrompt!=null){updatePrompt.dismiss();updatePrompt=null;}if(updateProgress!=null){updateProgress.dismiss();updateProgress=null;}if(activeDownloader!=null)activeDownloader.cancel();updateWorker.shutdownNow();if(passwordRecovery!=null)passwordRecovery.close();if(feedbackDocuments!=null)feedbackDocuments.close();++generation;cancelNavigation();navigationWorker.shutdownNow();statisticsWorker.shutdownNow();noticeUi.removeCallbacksAndMessages(null);if(loginNotices!=null)loginNotices.detach(this);if(loginNoticeDialog!=null)loginNoticeDialog.dialog.dismiss();deferredCompletion=null;deferredReads.clear();reads.clear();super.onDestroy();}
 }
