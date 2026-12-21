@@ -28,7 +28,8 @@ final class CommunityAdminScreen {
   LinearLayout context=Ui.card(page);
   PublisherDetailsView.show(a,context,comment==null?post.userId():comment.userId(),comment==null?post.userDisplayName():comment.userDisplayName(),detail.userEmail(),comment==null?post.createdAt():comment.createdAt());
   context.addView(Ui.title(a,post.title(),24));Ui.gap(context,8);context.addView(Ui.text(a,post.content(),15,Design.INK));Ui.gap(context,12);
-  context.addView(new CommunityGallery(a,post.imageUrls()),new LinearLayout.LayoutParams(-1,-2));
+  if(!post.imageUrls().isEmpty())context.addView(new CommunityGallery(a,post.imageUrls()),new LinearLayout.LayoutParams(-1,-2));
+  if(post.poll()!=null)CommunityPollUi.showReadonlyPreview(a,context,post.poll());
   if(detail.rootComment()!=null){Ui.gap(context,12);context.addView(Ui.text(a,"一级评论："+content(detail.rootComment()),14,Design.MUTED));}
   if(detail.replyToComment()!=null){Ui.gap(context,8);context.addView(Ui.text(a,"实际回复对象："+detail.replyToComment().userDisplayName()+" · "+content(detail.replyToComment()),14,Design.MUTED));}
   if(comment!=null){Ui.gap(context,16);context.addView(Ui.title(a,comment.rootCommentId().isBlank()?"本次评论":"本次回复",20));Ui.gap(context,8);context.addView(Ui.text(a,comment.content(),16,Design.INK));}

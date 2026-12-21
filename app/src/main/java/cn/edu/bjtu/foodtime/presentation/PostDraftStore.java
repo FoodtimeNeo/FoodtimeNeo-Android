@@ -1,6 +1,7 @@
 package cn.edu.bjtu.foodtime.presentation;
 
 import android.content.Context;
+import cn.edu.bjtu.foodtime.domain.model.Models.CommunityPollInput;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -14,16 +15,26 @@ import java.util.List;
 /** One active post draft per account on this device; images are app-private file paths. */
 final class PostDraftStore {
   record Draft(String title, String content, String linkedDishId,
-               List<String> images, long updatedAt, long revision) {}
+               List<String> images, CommunityPollInput poll, long updatedAt, long revision) {
+    Draft(String title, String content, String linkedDishId,
+        List<String> images, long updatedAt, long revision) {
+      this(title, content, linkedDishId, images, null, updatedAt, revision);
+    }
+  }
 
   private static final String FILE = "draft.json";
   private PostDraftStore() {}
 
   static synchronized boolean save(MainActivity activity, String ownerId, String title,
       String content, String linkedDishId, List<String> images) {
+    return save(activity, ownerId, title, content, linkedDishId, images, null);
+  }
+
+  static synchronized boolean save(MainActivity activity, String ownerId, String title,
+      String content, String linkedDishId, List<String> images, CommunityPollInput poll) {
     if (ownerId == null || ownerId.isBlank()) return false;
     File directory = directory(activity, ownerId);
-    if (title.isBlank() && content.isBlank() && images.isEmpty()) {
+    if (title.isBlank() && content.isBlank() && images.isEmpty() && !hasPollContent(poll)) {
       File target = new File(directory, FILE);
       return !target.exists() || target.delete();
     }
@@ -38,6 +49,14 @@ final class PostDraftStore {
       JSONArray paths = new JSONArray();
       for (String image : images) if (image != null && !image.isBlank()) paths.put(image);
       json.put("images", paths);
+      if (hasPollContent(poll)) {
+        JSONObject pollJson = new JSONObject();
+        pollJson.put("question", poll.question() == null ? "" : poll.question());
+        JSONArray pollOpts = new JSONArray();
+        for (String opt : poll.options()) pollOpts.put(opt == null ? "" : opt);
+        pollJson.put("options", pollOpts);
+        json.put("poll", pollJson);
+      }
       json.put("updatedAt", System.currentTimeMillis());
       json.put("revision", (existing == null ? 0 : existing.revision()) + 1);
       File temporary = new File(directory, FILE + ".tmp");
@@ -86,12 +105,32 @@ final class PostDraftStore {
         String path = paths.optString(i, "");
         if (!path.isBlank()) images.add(path);
       }
+      CommunityPollInput poll = null;
+      JSONObject pollObj = json.optJSONObject("poll");
+      if (pollObj != null) {
+        List<String> opts = new ArrayList<>();
+        JSONArray pollOpts = pollObj.optJSONArray("options");
+        if (pollOpts != null) {
+          for (int i = 0; i < pollOpts.length(); i++) opts.add(pollOpts.optString(i, ""));
+        }
+        CommunityPollInput parsed = new CommunityPollInput(pollObj.optString("question", ""), opts);
+        if (hasPollContent(parsed)) poll = parsed;
+      }
       return new Draft(json.optString("title", ""), json.optString("content", ""),
-          json.optString("linkedDishId", ""), List.copyOf(images),
+          json.optString("linkedDishId", ""), List.copyOf(images), poll,
           json.optLong("updatedAt", 0), json.optLong("revision", 0));
     } catch (IOException | org.json.JSONException failure) {
       return null;
     }
+  }
+
+  private static boolean hasPollContent(CommunityPollInput poll) {
+    if (poll == null) return false;
+    if (poll.question() != null && !poll.question().isBlank()) return true;
+    for (String opt : poll.options()) {
+      if (opt != null && !opt.isBlank()) return true;
+    }
+    return false;
   }
 
   static synchronized void delete(Context context, String ownerId) {

@@ -96,9 +96,21 @@ final class InboxScreen {
       Ui.empty(page, "暂无公告", "有新的全员通知时，会第一时间送到这里。");
       return;
     }
+    long now = System.currentTimeMillis();
     for (Notice notice : result.items()) {
+      if (notice.recalledAt() > 0L && now >= notice.recalledAt()) continue;
       LinearLayout card = Ui.card(page);
-      card.addView(Ui.text(a, notice.isUpdate()?"更新公告":"系统公告", 17, Design.INK));
+      LinearLayout head = Ui.row(a);
+      head.setGravity(Gravity.CENTER_VERTICAL);
+      head.addView(Ui.text(a, notice.isUpdate()?"更新公告":"系统公告", 17, Design.INK),
+          new LinearLayout.LayoutParams(0, -2, 1));
+      if (notice.displayEndsAt() > 0L && now >= notice.displayEndsAt()) {
+        TextView expired = Ui.text(a, "已过期", 11, Design.MUTED);
+        expired.setPadding(Ui.dp(a, 8), Ui.dp(a, 2), Ui.dp(a, 8), Ui.dp(a, 2));
+        expired.setBackground(Ui.shape(a, Design.ALT, Design.BORDER, 999));
+        head.addView(expired);
+      }
+      card.addView(head, new LinearLayout.LayoutParams(-1, -2));
       Ui.gap(card, 6);
       String body = notice.content() == null ? "" : notice.content();
       if (!body.isBlank()) {
@@ -150,9 +162,16 @@ final class InboxScreen {
       LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, -2, 1);
       copyLp.leftMargin = Ui.dp(a, 12);
       row.addView(copy, copyLp);
+      LinearLayout topRow = Ui.row(a);
+      topRow.setGravity(Gravity.CENTER_VERTICAL);
       TextView name = Ui.text(a, other.displayName().isBlank() ? "同学" : other.displayName(), 16, Design.INK);
       name.setTypeface(Design.title());
-      copy.addView(name);
+      topRow.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+      long msgAt = conversation.lastMessageAt() > 0L ? conversation.lastMessageAt() : conversation.updatedAt();
+      if (msgAt > 0L) {
+        topRow.addView(Ui.text(a, CommunityText.publishedAt(msgAt), 11, Design.MUTED));
+      }
+      copy.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
       Ui.gap(copy, 4);
       TextView preview = Ui.text(a, conversation.lastMessage().isBlank() ? "还没有消息" : conversation.lastMessage(), 13, Design.MUTED);
       preview.setSingleLine(true);

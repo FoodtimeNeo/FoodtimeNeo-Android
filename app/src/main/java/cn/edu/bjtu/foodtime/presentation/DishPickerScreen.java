@@ -28,6 +28,10 @@ final class DishPickerScreen {
     new DishPickerScreen(activity, form, true, () -> {}).render();
   }
 
+  static void show(MainActivity activity, LinearLayout form, Runnable onChanged) {
+    new DishPickerScreen(activity, form, true, onChanged == null ? () -> {} : onChanged).render();
+  }
+
   static void showRequired(MainActivity activity, LinearLayout form, Runnable selected) {
     new DishPickerScreen(activity, form, false, selected).render();
   }
@@ -67,6 +71,7 @@ final class DishPickerScreen {
         store("Id", "");
         store("Name", "");
         close();
+        selected.run();
       }));
     }
   }
