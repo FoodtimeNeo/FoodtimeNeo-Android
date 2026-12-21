@@ -25,6 +25,10 @@ public final class RemoteRepository implements FoodtimeRepository {
   private final URI origin;
   private ImageDiskCache imageCache;
   private PublicCatalogCache catalogCache;
+  private LocalDataCache dataCache;
+  private static final long PROFILE_COUNTS_TTL_MS = 30L * 60 * 1000;
+  private volatile ProfileCounts cachedCounts;
+  private volatile String cachedCountsOwner = "";
   private final java.util.concurrent.atomic.AtomicLong imageEpoch=new java.util.concurrent.atomic.AtomicLong();
   private final CommunityPrototype communityPrototype;
   private volatile String csrf;
@@ -111,6 +115,7 @@ public final class RemoteRepository implements FoodtimeRepository {
   private final Map<String,String> communityUploads=new ConcurrentHashMap<>();
   private final Map<String,String> catalogUploads=new ConcurrentHashMap<>();
   private final Map<String,String> avatarUploads=new ConcurrentHashMap<>();
+  private final RealtimeClients realtime;
 
   public RemoteRepository(String baseUrl,HttpTransport http) {
     this(baseUrl,http,false);
@@ -120,7 +125,28 @@ public final class RemoteRepository implements FoodtimeRepository {
     this.venues=new VenueRemote(this::call,()->user==null?"guest:"+http.sessionKey():user.id()+":"+user.role()+":"+http.sessionKey());
     this.communityPrototype=communityPrototypeEnabled?new CommunityPrototype():null;
     URI base=URI.create(baseUrl); origin=URI.create(base.getScheme()+"://"+base.getAuthority()+"/");
+    this.realtime = new RealtimeClients(http, new RealtimeClients.Sink() {
+      @Override public Notice parseNotice(JSONObject json) { return notice(json); }
+      @Override public DirectMessage parseDirectMessage(JSONObject json) { return directMessage(json); }
+      @Override public void onWsConnected(long unreadCount) { directUnread = unreadCount; }
+      @Override public void onWsMessage(DirectMessage msg) { mergeRealtimeDirectMessage(msg); }
+      @Override public void onWsUnread(long unreadCount) { directUnread = unreadCount; }
+      @Override public void onWsRead(String conversationId) {}
+      @Override public void onSseNoticeUnread(long unreadCount) { noticeUnread = unreadCount; }
+      @Override public void onSseRecall(String noticeId, long unreadCount) {
+        noticeUnread = unreadCount;
+        if (noticeId != null && !noticeId.isBlank()) {
+          List<Notice> filtered = new ArrayList<>();
+          for (Notice item : noticePage.items()) if (!noticeId.equals(item.id())) filtered.add(item);
+          noticePage = new NoticePage(filtered, Math.max(0, noticePage.total() - 1), noticePage.hasMore());
+        }
+      }
+    });
   }
+  @Override public void startRealtime() { realtime.start(); }
+  @Override public void stopRealtime() { realtime.stop(); }
+  @Override public boolean isDirectWebSocketConnected() { return realtime.isWsConnected(); }
+  @Override public AutoCloseable addRealtimeListener(RealtimeListener listener) { return realtime.addListener(listener); }
   @Override public cn.edu.bjtu.foodtime.domain.model.VenueModels.Target venueSummary(String type,String id){return venues.summary(type,id);}
   @Override public void loadVenueSummary(String type,String id){venues.loadSummary(type,id);}
   @Override public cn.edu.bjtu.foodtime.domain.model.VenueModels.Snapshot venue(String type,String id){return venues.snapshot(type,id);}
@@ -138,8 +164,9 @@ public final class RemoteRepository implements FoodtimeRepository {
   @Override public cn.edu.bjtu.foodtime.domain.model.VenueModels.AuditDetail venueAuditDetail(String type,String id){return venues.auditDetail(type,id);}
   @Override public User currentUser() { return user; }
   private volatile File uploadRoot;
-  public RemoteRepository withImageCache(File directory) { imageCache=new ImageDiskCache(directory,200L*1024*1024);return this; }
+  public RemoteRepository withImageCache(File directory) { imageCache=new ImageDiskCache(directory,1_000_000_000L);return this; }
   public RemoteRepository withCatalogCache(File directory) { catalogCache=new PublicCatalogCache(origin.toString(),directory);return this; }
+  public RemoteRepository withDataCache(File directory) { dataCache=new LocalDataCache(directory,256_000_000L);return this; }
   public RemoteRepository withUploadDirectory(File directory) { uploadRoot=directory;return this; }
   private String imageScope() {
     var actor=user;
@@ -147,8 +174,88 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
   @Override public String imageIdentity() {return imageScope()+":"+imageEpoch.get();}
   @Override public long imageCacheBytes() {return imageCache==null?0:imageCache.size();}
+  @Override public long totalLocalCacheBytes() {
+    return (imageCache==null?0L:imageCache.size())
+        +(catalogCache==null?0L:catalogCache.size())
+        +(dataCache==null?0L:dataCache.size());
+  }
   @Override public void clearImageCache() {
     synchronized(imageEpoch){imageEpoch.incrementAndGet();if(imageCache!=null)imageCache.clear(false);}
+  }
+  @Override public void clearLocalCache() {
+    synchronized(imageEpoch){
+      imageEpoch.incrementAndGet();
+      if(imageCache!=null)imageCache.clear(false);
+      if(catalogCache!=null)catalogCache.clear();
+      if(dataCache!=null)dataCache.clear();
+      cachedCounts=null;cachedCountsOwner="";
+    }
+  }
+  @Override public ProfileCounts cachedProfileCounts() {
+    String owner=capabilityOwner(user);
+    if(owner.isEmpty())return null;
+    long now=System.currentTimeMillis();
+    ProfileCounts mem=cachedCounts;
+    if(mem!=null&&owner.equals(cachedCountsOwner)&&now-mem.cachedAtMs()<=PROFILE_COUNTS_TTL_MS)return mem;
+    if(dataCache==null)return null;
+    LocalDataCache.Entry entry=dataCache.get("profile-counts:"+owner,PROFILE_COUNTS_TTL_MS);
+    if(entry==null)return null;
+    try{
+      ProfileCounts parsed=parseProfileCounts(new JSONObject(entry.data()),entry.savedAtMs());
+      cachedCounts=parsed;cachedCountsOwner=owner;
+      return parsed;
+    }catch(Exception ignored){return null;}
+  }
+  @Override public ProfileCounts profileCounts(boolean forceRefresh) {
+    if(!forceRefresh){
+      ProfileCounts hit=cachedProfileCounts();
+      if(hit!=null)return hit;
+    }
+    String owner=capabilityOwner(user);
+    if(owner.isEmpty())return null;
+    JSONObject data=call("GET","users/me/profile/counts",null);
+    long now=System.currentTimeMillis();
+    ProfileCounts fresh=parseProfileCounts(data,now);
+    saveProfileCounts(owner,data,fresh);
+    return fresh;
+  }
+  private void saveProfileCounts(String owner,JSONObject rawJson,ProfileCounts counts) {
+    cachedCounts=counts;cachedCountsOwner=owner;
+    if(dataCache!=null&&rawJson!=null)dataCache.put("profile-counts:"+owner,rawJson.toString());
+  }
+  private void adjustCachedCounts(java.util.function.UnaryOperator<ProfileCounts> updater) {
+    String owner=capabilityOwner(user);
+    if(owner.isEmpty())return;
+    ProfileCounts cur=cachedProfileCounts();
+    if(cur==null)return;
+    ProfileCounts next=updater.apply(cur);
+    if(next==null)return;
+    try{
+      JSONObject j=new JSONObject()
+          .put("followingCount",next.followingCount())
+          .put("followerCount",next.followerCount())
+          .put("favoriteDishCount",next.favoriteDishCount())
+          .put("favoritePostCount",next.favoritePostCount())
+          .put("myPostCount",next.myPostCount())
+          .put("myReviewCount",next.myReviewCount())
+          .put("myVenueReviewCount",next.myVenueReviewCount())
+          .put("myReplyCount",next.myReplyCount())
+          .put("unreadNoticeCount",next.unreadNoticeCount())
+          .put("unreadMessageCount",next.unreadMessageCount())
+          .put("unreadDirectMessageCount",next.unreadDirectMessageCount())
+          .put("totalUnreadCount",next.totalUnreadCount());
+      saveProfileCounts(owner,j,next);
+    }catch(JSONException ignored){}
+  }
+  private static ProfileCounts parseProfileCounts(JSONObject j,long cachedAtMs) {
+    return new ProfileCounts(
+        j.optLong("followingCount"),j.optLong("followerCount"),
+        j.optLong("favoriteDishCount"),j.optLong("favoritePostCount"),
+        j.optLong("myPostCount"),j.optLong("myReviewCount"),
+        j.optLong("myVenueReviewCount"),j.optLong("myReplyCount"),
+        j.optLong("unreadNoticeCount"),j.optLong("unreadMessageCount"),
+        j.optLong("unreadDirectMessageCount"),j.optLong("totalUnreadCount"),
+        cachedAtMs);
   }
   @Override public boolean hasSessionToRestore() { return user != null || http.hasSessionCookie(); }
   @Override public void restoreSession() { restoreSession(true); }
@@ -937,7 +1044,12 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
 
   @Override public boolean setDishFavorite(String dishId, boolean saved) {
-    return call(saved ? "PUT" : "DELETE", "users/me/dish-favorites/" + encode(dishId), null).optBoolean("saved");
+    boolean result = call(saved ? "PUT" : "DELETE", "users/me/dish-favorites/" + encode(dishId), null).optBoolean("saved");
+    adjustCachedCounts(c -> new ProfileCounts(c.followingCount(), c.followerCount(),
+        Math.max(0L, c.favoriteDishCount() + (result ? 1L : -1L)), c.favoritePostCount(),
+        c.myPostCount(), c.myReviewCount(), c.myVenueReviewCount(), c.myReplyCount(),
+        c.unreadNoticeCount(), c.unreadMessageCount(), c.unreadDirectMessageCount(), c.totalUnreadCount(), System.currentTimeMillis()));
+    return result;
   }
 
   private DishSearchPage dishRows(String path, int page) {
@@ -1148,7 +1260,45 @@ public final class RemoteRepository implements FoodtimeRepository {
         text(j,"content"),images,j.optLong("likeCount"),j.optLong("commentCount"),j.optInt("repostCount"),
         text(j,"repostOfId"),text(repost,"userDisplayName"),text(repost,"content"),
         j.optBoolean("likedByMe"),j.optBoolean("favoritedByMe"),text(j,"status"),
-        text(j,"reviewReason"),time(j,"createdAt"),text(j,"title"),text(j,"userAvatarUrl"),details,j.optLong("favoriteCount"),text(j,"reviewStage"),dish,Math.max(0,j.optLong("viewCount")),Math.max(1,j.optLong("contentRevision",1)),time(j,"editedAt"));
+        text(j,"reviewReason"),time(j,"createdAt"),text(j,"title"),text(j,"userAvatarUrl"),details,j.optLong("favoriteCount"),text(j,"reviewStage"),dish,Math.max(0,j.optLong("viewCount")),Math.max(1,j.optLong("contentRevision",1)),time(j,"editedAt"),
+        parsePoll(j.optJSONObject("poll")),j.optBoolean("pollLocked"));
+  }
+
+  private static CommunityPoll parsePoll(JSONObject pollObj) {
+    if (pollObj == null || text(pollObj, "id").isBlank()) return null;
+    List<CommunityPollOption> options = new ArrayList<>();
+    JSONArray arr = pollObj.optJSONArray("options");
+    if (arr != null) {
+      for (int i = 0; i < arr.length(); i++) {
+        JSONObject opt = arr.optJSONObject(i);
+        if (opt == null) continue;
+        Long count = opt.isNull("voteCount") ? null : opt.optLong("voteCount");
+        Double pct = opt.isNull("percentage") ? null : opt.optDouble("percentage");
+        options.add(new CommunityPollOption(text(opt, "id"), text(opt, "label"), opt.optInt("sortOrder"), count, pct));
+      }
+    }
+    return new CommunityPoll(text(pollObj, "id"), text(pollObj, "question"), pollObj.optLong("totalVotes"),
+        pollObj.optBoolean("resultsVisible"), text(pollObj, "myOptionId"), options);
+  }
+
+  private static JSONObject pollJson(CommunityPollInput poll) {
+    if (poll == null) return null;
+    String question = Validation.text(poll.question(), 60, "投票主题");
+    List<String> normalized = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (String raw : poll.options()) {
+      String label = raw == null ? "" : raw.strip();
+      if (label.isEmpty()) continue;
+      if (label.length() > 40) throw new IllegalArgumentException("投票选项最多 40 个字");
+      if (!seen.add(label)) throw new IllegalArgumentException("投票选项不能重复");
+      normalized.add(label);
+    }
+    if (normalized.size() < 2 || normalized.size() > 6) {
+      throw new IllegalArgumentException("请填写 2–6 个投票选项");
+    }
+    JSONArray opts = new JSONArray();
+    for (String label : normalized) opts.put(label);
+    return json("question", question, "options", opts);
   }
 
   private CommunityComment communityComment(JSONObject j) {
@@ -1159,16 +1309,40 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
 
   private void updateCommunityPostState(String id,Boolean liked,Long likeCount,Boolean favorited,Long favoriteCount) {
-    CommunityPost current=communityPostCache.get(id);if(current==null) return;
-    CommunityPost updated=new CommunityPost(current.id(),current.userId(),current.userDisplayName(),
+    replaceCommunityPost(id, current -> new CommunityPost(current.id(),current.userId(),current.userDisplayName(),
         current.content(),current.imageUrls(),likeCount==null?current.likeCount():likeCount,
         current.commentCount(),current.repostCount(),current.repostOfId(),current.repostAuthor(),
         current.repostContent(),liked==null?current.likedByMe():liked,
-        favorited==null?current.favoritedByMe():favorited,current.status(),current.reviewReason(),current.createdAt(),current.title(),current.userAvatarUrl(),current.images(),favoriteCount==null?current.favoriteCount():favoriteCount,current.reviewStage(),current.linkedDish(),current.viewCount(),current.contentRevision(),current.editedAt());
+        favorited==null?current.favoritedByMe():favorited,current.status(),current.reviewReason(),current.createdAt(),current.title(),current.userAvatarUrl(),current.images(),favoriteCount==null?current.favoriteCount():favoriteCount,current.reviewStage(),current.linkedDish(),current.viewCount(),current.contentRevision(),current.editedAt(),
+        current.poll(),current.pollLocked()));
+  }
+
+  private void replaceCommunityPost(String id, java.util.function.UnaryOperator<CommunityPost> updater) {
+    CommunityPost current=communityPostCache.get(id);if(current==null) return;
+    CommunityPost updated=updater.apply(current);
     communityPostCache.put(id,updated);
     List<CommunityPost> feed=new ArrayList<>(communityFeed);
     for(int i=0;i<feed.size();i++) if(feed.get(i).id().equals(id)) feed.set(i,updated);
     communityFeed=List.copyOf(feed);
+    ownCommunityPosts = replaceInPage(ownCommunityPosts, id, updated);
+    ownCommunityFavorites = replaceInPage(ownCommunityFavorites, id, updated);
+    followingFeed = new CommunityFeedSlice(replaceInList(followingFeed.items(), id, updated), followingFeed.total(), followingFeed.nextCursor());
+  }
+
+  private static CommunityPostPage replaceInPage(CommunityPostPage page, String id, CommunityPost updated) {
+    List<CommunityPost> updatedItems = replaceInList(page.items(), id, updated);
+    return updatedItems == page.items() ? page : new CommunityPostPage(updatedItems, page.total(), page.page(), page.hasMore());
+  }
+
+  private static List<CommunityPost> replaceInList(List<CommunityPost> items, String id, CommunityPost updated) {
+    for (int i = 0; i < items.size(); i++) {
+      if (items.get(i).id().equals(id)) {
+        List<CommunityPost> next = new ArrayList<>(items);
+        next.set(i, updated);
+        return List.copyOf(next);
+      }
+    }
+    return items;
   }
 
   private void syncPrototypeFeed() {
@@ -1250,7 +1424,8 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
   @Override public CommunityAuthor communityAuthor(String userId) {
     JSONObject profile = call("GET", "community/authors/" + encode(userId), null);
-    return new CommunityAuthor(text(profile, "id"), text(profile, "displayName"), text(profile, "avatarUrl"));
+    return new CommunityAuthor(text(profile, "id"), text(profile, "displayName"), text(profile, "avatarUrl"),
+        profile.optLong("followerCount"), profile.optBoolean("blockedByMe"));
   }
 
   @Override public CommunityFeedSlice discoverPosts(String authorId, boolean following, String query, String cursor) {
@@ -1274,14 +1449,28 @@ public final class RemoteRepository implements FoodtimeRepository {
     submitCommunityPost(title,content,images,requestId,"");
   }
   @Override public void submitCommunityPost(String title,String content,List<String> images,String requestId,String dishId) {
+    submitCommunityPost(title,content,images,requestId,dishId,null);
+  }
+  @Override public void submitCommunityPost(String title,String content,List<String> images,String requestId,String dishId,CommunityPollInput poll) {
     String heading=Validation.text(title,50,"标题"),body=Validation.text(content,2000,"动态正文");
     List<String> selected=images==null?List.of():images;
-    if(selected.isEmpty()||selected.size()>9)throw new IllegalArgumentException("请添加1到9张图片");
+    JSONObject pollBody = pollJson(poll);
+    if((selected.isEmpty() && pollBody == null) || selected.size()>9)throw new IllegalArgumentException(pollBody==null?"请添加1到9张图片":"最多添加9张图片");
     if(communityPrototype!=null){communityPrototype.publish(user,body,selected);syncPrototypeFeed();return;}
     JSONArray uploaded=new JSONArray();
     for(String image:selected)uploaded.put(communityUploads.computeIfAbsent(image,this::upload));
-    call("POST","community/posts",json("title",heading,"content",body,"imageUrls",uploaded,
-        "clientRequestId",requestId,"dishId",dishId.isBlank()?null:dishId));
+    JSONObject payload = json("title",heading,"content",body,"imageUrls",uploaded,
+        "clientRequestId",requestId,"dishId",dishId.isBlank()?null:dishId);
+    if (pollBody != null) try { payload.put("poll", pollBody); } catch (JSONException e) { throw new IllegalArgumentException("请求参数不合法", e); }
+    call("POST","community/posts",payload);
+  }
+  @Override public CommunityPoll voteCommunityPoll(String postId, String optionId) {
+    String pid = Validation.text(postId, 80, "帖子编号");
+    String oid = Validation.text(optionId, 80, "投票选项");
+    JSONObject data = call("POST", "community/posts/" + encode(pid) + "/poll/vote", json("optionId", oid));
+    CommunityPoll updated = parsePoll(data);
+    if (updated != null) replaceCommunityPost(pid, current -> current.withPoll(updated));
+    return updated;
   }
   @Override public void editCommunityPost(String id,cn.edu.bjtu.foodtime.domain.repository.PostEditRepository.Edit edit) {
     final String owner; synchronized(dashboardLock){owner=capabilityOwner(user);}
@@ -1295,9 +1484,14 @@ public final class RemoteRepository implements FoodtimeRepository {
       uploaded.put(reference);
     }
     requireEditOwner(owner);
-    accountCall("PUT","community/posts/"+encode(id),json("title",edit.title(),"content",edit.content(),
+    JSONObject payload = json("title",edit.title(),"content",edit.content(),
         "imageUrls",uploaded,"dishId",edit.dishId().isBlank()?JSONObject.NULL:edit.dishId(),
-        "expectedRevision",edit.expectedRevision(),"clientRequestId",edit.clientRequestId()));
+        "expectedRevision",edit.expectedRevision(),"clientRequestId",edit.clientRequestId());
+    if (edit.includePoll()) {
+      try { payload.put("poll", edit.poll() == null ? JSONObject.NULL : pollJson(edit.poll())); }
+      catch (JSONException e) { throw new IllegalArgumentException("请求参数不合法", e); }
+    }
+    accountCall("PUT","community/posts/"+encode(id),payload);
     requireEditOwner(owner);
     communityPostCache.remove(id);
     var remaining=new ArrayList<CommunityPost>();for(var post:communityFeed)if(!post.id().equals(id))remaining.add(post);communityFeed=List.copyOf(remaining);
@@ -1436,7 +1630,13 @@ public final class RemoteRepository implements FoodtimeRepository {
     long total=data.optLong("total");return new CommunityPostPage(items,total,page,page*20L<total);
   }
   @Override public void loadMoreCommunityCollection(boolean favorites){if(communityCollection(favorites).hasMore())loadCommunityCollection(favorites,true);}
-  @Override public void deleteCommunityPost(String id){call("DELETE","community/posts/"+id,null);}
+  @Override public void deleteCommunityPost(String id){
+    call("DELETE","community/posts/"+id,null);
+    adjustCachedCounts(c -> new ProfileCounts(c.followingCount(), c.followerCount(),
+        c.favoriteDishCount(), c.favoritePostCount(), Math.max(0L, c.myPostCount() - 1L),
+        c.myReviewCount(), c.myVenueReviewCount(), c.myReplyCount(),
+        c.unreadNoticeCount(), c.unreadMessageCount(), c.unreadDirectMessageCount(), c.totalUnreadCount(), System.currentTimeMillis()));
+  }
   @Override public CommunityAction toggleCommunityLike(String type,String id){
     CommunityPost post=communityPostCache.get(id);if(!type.equals("post")||post==null)throw missing("请刷新后操作");
     return setCommunityLike(type,id,!post.likedByMe());
@@ -1455,7 +1655,12 @@ public final class RemoteRepository implements FoodtimeRepository {
   @Override public CommunityAction setCommunityFavorite(String id,boolean active){
     JSONObject result=call(active?"PUT":"DELETE","community/posts/"+id+"/favorite",null);
     CommunityAction state=new CommunityAction(result.optBoolean("favorited"),result.optLong("favoriteCount"));
-    updateCommunityPostState(id,null,null,state.active(),state.count());return state;
+    updateCommunityPostState(id,null,null,state.active(),state.count());
+    adjustCachedCounts(c -> new ProfileCounts(c.followingCount(), c.followerCount(),
+        c.favoriteDishCount(), Math.max(0L, c.favoritePostCount() + (state.active() ? 1L : -1L)),
+        c.myPostCount(), c.myReviewCount(), c.myVenueReviewCount(), c.myReplyCount(),
+        c.unreadNoticeCount(), c.unreadMessageCount(), c.unreadDirectMessageCount(), c.totalUnreadCount(), System.currentTimeMillis()));
+    return state;
   }
   public NoticeFeed getNoticeFeed(long sinceSeq,int limit) {
     JSONObject data=call("GET","users/me/notices/feed?since_seq="+sinceSeq+"&limit="+limit,null);
@@ -1612,6 +1817,7 @@ public final class RemoteRepository implements FoodtimeRepository {
       followingRequest++;followersRequest++;followingNeedsRebase=true;
       followStates.put(userId,result);
       if(!counted&&previous!=null&&previous!=result.followed())updateFollowCount(false,Math.max(0,user.followingCount()+(result.followed()?1:-1)));
+      if(user!=null){final long latestFollowing=user.followingCount();adjustCachedCounts(c->new ProfileCounts(latestFollowing,c.followerCount(),c.favoriteDishCount(),c.favoritePostCount(),c.myPostCount(),c.myReviewCount(),c.myVenueReviewCount(),c.myReplyCount(),c.unreadNoticeCount(),c.unreadMessageCount(),c.unreadDirectMessageCount(),c.totalUnreadCount(),System.currentTimeMillis()));}
       List<FollowUser> rows=new ArrayList<>(followingPage.items());
       if(!result.followed())rows.removeIf(row->row.id().equals(userId));
       else if(rows.stream().noneMatch(row->row.id().equals(userId))&&followingPage.page()>0) {
@@ -1700,16 +1906,34 @@ public final class RemoteRepository implements FoodtimeRepository {
     if(page.hasMore()&&!page.nextCursor().isBlank())loadConversationMessages(id,page.nextCursor());
   }
   @Override public DirectMessage sendDirectMessage(String conversationId,String content,String clientRequestId){
-    DirectMessage message=directMessage(call("POST","users/me/conversations/"+conversationId+"/messages",
-        json("content",content,"clientRequestId",clientRequestId)));
-    DirectMessagePage prior=conversationMessages(conversationId);
+    DirectMessage message = realtime.isWsConnected()
+        ? realtime.sendDirectMessageViaWs(conversationId, content, clientRequestId)
+        : null;
+    if (message == null) {
+      message = directMessage(call("POST","users/me/conversations/"+conversationId+"/messages",
+          json("content",content,"clientRequestId",clientRequestId)));
+    }
+    mergeRealtimeDirectMessage(message);
+    return message;
+  }
+  private void mergeRealtimeDirectMessage(DirectMessage message) {
+    if (message == null || message.conversationId().isBlank()) return;
+    String cid = message.conversationId();
+    DirectMessagePage prior = conversationMessages(cid);
     Map<String,DirectMessage> merged=new LinkedHashMap<>();
     for(DirectMessage item:prior.items())merged.put(item.id(),item);
     merged.put(message.id(),message);
     List<DirectMessage> items=new ArrayList<>(merged.values());
     items.sort(Comparator.comparingLong(DirectMessage::createdAt).thenComparing(DirectMessage::id));
-    chatCache.put(conversationId,new DirectMessagePage(items,prior.hasMore(),prior.nextCursor()));
-    return message;
+    chatCache.put(cid,new DirectMessagePage(items,prior.hasMore(),prior.nextCursor()));
+    Conversation existing = conversationCache.get(cid);
+    if (existing != null && message.createdAt() >= existing.lastMessageAt()) {
+      boolean fromOther = user != null && !user.id().equals(message.senderId());
+      long nextUnread = fromOther ? existing.unreadCount() + 1 : existing.unreadCount();
+      Conversation updated = new Conversation(existing.id(), existing.other(), message.content(),
+          message.senderId(), message.createdAt(), nextUnread, message.createdAt());
+      conversationCache.put(cid, updated);
+    }
   }
   @Override public Conversation startConversation(String userId){
     Conversation result=conversation(call("POST","users/me/conversations",json("userId",userId)));
@@ -1717,7 +1941,9 @@ public final class RemoteRepository implements FoodtimeRepository {
     return result;
   }
   @Override public void readConversation(String id){
-    call("POST","users/me/conversations/"+id+"/read",null);
+    if (!realtime.markReadViaWs(id)) {
+      call("POST","users/me/conversations/"+id+"/read",null);
+    }
     Conversation prior=conversationCache.get(id);
     if(prior!=null&&prior.unreadCount()>0){
       directUnread=Math.max(0,directUnread-prior.unreadCount());
@@ -1740,14 +1966,20 @@ public final class RemoteRepository implements FoodtimeRepository {
   }
   private Conversation conversation(JSONObject j){
     JSONObject other=j.optJSONObject("other");
+    long lastAt = j.optLong("lastMessageAtMs", 0L);
+    if (lastAt <= 0L) lastAt = time(j, "lastMessageAt");
+    long updAt = j.optLong("updatedAtMs", 0L);
+    if (updAt <= 0L) updAt = time(j, "updatedAt");
     return new Conversation(text(j,"id"),
         new ChatUser(text(other,"id"),text(other,"displayName"),text(other,"avatarUrl")),
-        text(j,"lastMessage"),text(j,"lastSenderId"),time(j,"lastMessageAt"),
-        j.optLong("unreadCount"),time(j,"updatedAt"));
+        text(j,"lastMessage"),text(j,"lastSenderId"),lastAt,
+        j.optLong("unreadCount"),updAt);
   }
   private DirectMessage directMessage(JSONObject j){
+    long sentAt = j.optLong("sentAtMs", 0L);
+    if (sentAt <= 0L) sentAt = time(j, "createdAt");
     return new DirectMessage(text(j,"id"),text(j,"conversationId"),text(j,"senderId"),
-        text(j,"content"),time(j,"createdAt"));
+        text(j,"content"),sentAt);
   }
   @Override public void readMessage(String id) { call("POST","users/me/messages/"+id+"/read",null); markMessageRead(id); }
   private void markMessageRead(String id) {
@@ -1882,8 +2114,19 @@ public final class RemoteRepository implements FoodtimeRepository {
 
   private static String encode(String value) { try { return java.net.URLEncoder.encode(value,"UTF-8"); } catch(java.io.UnsupportedEncodingException e) { throw new IllegalStateException(e); } }
   private AdminNotice adminNoticeRow(JSONObject j) {
+    JSONObject rollout = j.optJSONObject("rollout");
+    Integer batchSize = rollout != null && !rollout.isNull("batchSize") ? rollout.optInt("batchSize") : null;
+    Integer intervalMs = rollout != null && !rollout.isNull("intervalMs") ? rollout.optInt("intervalMs") : null;
     return new AdminNotice(text(j,"id"),text(j,"title"),text(j,"content"),new NoticeSchedule(text(j,"publishedAt"),text(j,"displayStartsAt"),
-        text(j,"displayEndsAt"),text(j,"expiresOn"),j.optBoolean("isUpdate"),j.optBoolean("published",true),j.optBoolean("enabled")),text(j,"status"));
+        text(j,"displayEndsAt"),text(j,"expiresOn"),j.optBoolean("isUpdate"),j.optBoolean("published",true),j.optBoolean("enabled"),
+        batchSize, intervalMs), text(j,"status"),
+        text(j,"recalledAt"), rollout == null ? "" : text(rollout,"state"),
+        rollout == null ? 0 : rollout.optInt("dispatchedCount"),
+        rollout == null ? 0 : rollout.optInt("totalTargets"),
+        rollout == null ? "" : text(rollout,"serverLoadLevel"));
+  }
+  @Override public AdminNotice recallAdminNotice(String id) {
+    return adminNoticeRow(call("POST", "admin/notices/" + encode(id) + "/recall", json()));
   }
   @Override public AdminNoticePage adminNotices(int page,String query) {
     JSONObject result=call("GET","admin/notices/search?page="+page+"&size=6&q="+encode(query),null);
@@ -1898,10 +2141,18 @@ public final class RemoteRepository implements FoodtimeRepository {
     return adminNoticeRow(call(id==null||id.isEmpty()?"POST":"PUT",id==null||id.isEmpty()?"admin/notices/markdown":"admin/notices/"+id+"/markdown",json("content",content)));
   }
   private static Object nullable(String text){return text==null||text.isBlank()?JSONObject.NULL:text;}
-  private static JSONObject scheduleJson(NoticeSchedule value){return json("publishedAt",nullable(value.publishedAt()),"displayStartsAt",nullable(value.displayStartsAt()),
-      "displayEndsAt",nullable(value.displayEndsAt()),"expiresOn",nullable(value.expiresOn()),"isUpdate",value.isUpdate(),"published",value.published(),"enabled",value.enabled());}
+  private static JSONObject scheduleJson(NoticeSchedule value){
+    JSONObject obj = json("publishedAt",nullable(value.publishedAt()),"displayStartsAt",nullable(value.displayStartsAt()),
+        "displayEndsAt",nullable(value.displayEndsAt()),"expiresOn",nullable(value.expiresOn()),
+        "isUpdate",value.isUpdate(),"published",value.published(),"enabled",value.enabled());
+    try {
+      if (value.rolloutBatchSize() != null) obj.put("rolloutBatchSize", value.rolloutBatchSize());
+      if (value.rolloutIntervalMs() != null) obj.put("rolloutIntervalMs", value.rolloutIntervalMs());
+    } catch (JSONException ignored) {}
+    return obj;
+  }
   @Override public AdminNotice saveNotice(String id,String content,NoticeSchedule schedule) {
-    return adminNoticeRow(call(id==null||id.isBlank()?"POST":"PUT",id==null||id.isBlank()?"admin/notices/markdown":"admin/notices/"+encode(id)+"/markdown",json("content",content,"schedule",scheduleJson(schedule))));
+    return adminNoticeRow(call(id==null||id.isEmpty()?"POST":"PUT",id==null||id.isEmpty()?"admin/notices/markdown":"admin/notices/"+encode(id)+"/markdown",json("content",content,"schedule",scheduleJson(schedule))));
   }
   @Override public AdminNotice saveNoticeSchedule(String id,NoticeSchedule schedule){return adminNoticeRow(call("PUT","admin/notices/"+encode(id)+"/schedule",scheduleJson(schedule)));}
   @Override public List<Notice> currentNotices(){
@@ -1910,14 +2161,25 @@ public final class RemoteRepository implements FoodtimeRepository {
     return result;
   }
   private Notice notice(JSONObject j) {
-    return new Notice(text(j,"id"),text(j,"content"),time(j,j.has("publishedAt")?"publishedAt":"createdTime"),j.optBoolean("isUpdate"));
+    long pub = time(j, j.has("publishedAt") ? "publishedAt" : "createdTime");
+    long starts = j.has("displayStartsAt") ? time(j, "displayStartsAt") : pub;
+    long ends = time(j, "displayEndsAt");
+    long recalled = time(j, "recalledAt");
+    boolean enabled = !j.has("enabled") || j.optBoolean("enabled", true);
+    return new Notice(text(j,"id"), text(j,"content"), pub, j.optBoolean("isUpdate"), starts, ends, recalled, enabled);
   }
   private Message message(JSONObject j) {
     return new Message(text(j,"id"),text(j,"title"),text(j,"body"),text(j,"category"),
         text(j,"refType"),text(j,"refId"),text(j,"refCommentId"),text(j,"refRootCommentId"),
         j.optInt("actorCount"),j.optBoolean("isRead"),time(j,"createdAt"));
   }
-  @Override public void deleteReview(String id) { call("DELETE","users/me/reviews/"+id,null); }
+  @Override public void deleteReview(String id) {
+    call("DELETE","users/me/reviews/"+id,null);
+    adjustCachedCounts(c -> new ProfileCounts(c.followingCount(), c.followerCount(),
+        c.favoriteDishCount(), c.favoritePostCount(), c.myPostCount(),
+        Math.max(0L, c.myReviewCount() - 1L), c.myVenueReviewCount(), c.myReplyCount(),
+        c.unreadNoticeCount(), c.unreadMessageCount(), c.unreadDirectMessageCount(), c.totalUnreadCount(), System.currentTimeMillis()));
+  }
   @Override public void moderate(String id,String action,String reason) { moderate(id,action,reason,null); }
   @Override public void moderate(String id,String action,String reason,BigDecimal price) {
     Submission target=queue.stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow(() -> missing("投稿不存在，请刷新"));
@@ -2055,7 +2317,7 @@ public final class RemoteRepository implements FoodtimeRepository {
         var match=java.util.regex.Pattern.compile("(?:^|[,\\s])max-age=(\\d+)").matcher(policy);
         if(match.find())try {
           long age=Long.parseLong(header(response,"Age").isBlank()?"0":header(response,"Age"));
-          long maxAge=Math.min(shared?31536000L:300L,Long.parseLong(match.group(1)));
+          long maxAge=Math.min(shared?31536000L:3600L,Long.parseLong(match.group(1)));
           if(age>=0&&age<maxAge)until=System.currentTimeMillis()+(maxAge-age)*1000;
         }catch(NumberFormatException ignored){}
       }
@@ -2152,9 +2414,10 @@ public final class RemoteRepository implements FoodtimeRepository {
   private RepositoryException missing(String message) { return new RepositoryException(404,"NOT_FOUND",message,0); }
   private RepositoryException unavailable() { return new RepositoryException(0,"NETWORK_UNAVAILABLE","连接失败，请检查服务后重试",0); }
   private void clear() {
+    realtime.stop();
     catalogUploads.clear();
     venues.clear();
-    synchronized(imageEpoch){imageEpoch.incrementAndGet();if(imageCache!=null)imageCache.clear(true);}
+    synchronized(imageEpoch){imageEpoch.incrementAndGet();if(imageCache!=null)imageCache.clear(true);if(dataCache!=null)dataCache.clear();cachedCounts=null;cachedCountsOwner="";}
     synchronized(dashboardLock) {user=null;sessionMode="normal";dashboardSnapshot=null;dashboardRequest++;resetFollows();clearRecommendations();clearCapabilities();historySettings=null;}
     avatarUploads.clear();csrf=null;http.clearSession(); hallList=List.of();halls.clear();stalls.clear();dishes.clear();
 

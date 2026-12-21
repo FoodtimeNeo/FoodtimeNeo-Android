@@ -419,16 +419,30 @@ final class CommunityPhotoDialog {
     image.setScaleType(ImageView.ScaleType.MATRIX);
     image.setContentDescription("第 " + (imagePage + 1) + " 张图片");
     layer.addView(image, new FrameLayout.LayoutParams(-1, -1));
-    TextView placeholder = Ui.text(activity, "图片加载中…", 14, Color.WHITE);
+    TextView placeholder = Ui.text(activity, "图片加载中…", 13, Color.WHITE);
     placeholder.setGravity(Gravity.CENTER);
     placeholder.setMinHeight(dp(48));
-    if (!full) layer.addView(placeholder, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-    ImageLoader.bind(activity, layer, image, placeholder, url, bitmap -> {
-      canvas.updateImages();
-      if (full && page == imagePage && layer == originalLayer) setOriginalStatus("已加载原图", false);
-    }, () -> {
-      if (full && page == imagePage && layer == originalLayer) setOriginalStatus("重试加载原图", true);
-    }, true);
+    if (!full) {
+      LinearLayout loader = LoadingScreen.spinnerHeader(activity, "图片加载中…", 1, false);
+      placeholder.setVisibility(View.GONE);
+      layer.addView(loader, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+      layer.addView(placeholder, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+      ImageLoader.bind(activity, layer, image, placeholder, url, bitmap -> {
+        loader.setVisibility(View.GONE);
+        canvas.updateImages();
+        if (full && page == imagePage && layer == originalLayer) setOriginalStatus("已加载原图", false);
+      }, () -> {
+        loader.setVisibility(View.GONE);
+        if (full && page == imagePage && layer == originalLayer) setOriginalStatus("重试加载原图", true);
+      }, true);
+    } else {
+      ImageLoader.bind(activity, layer, image, placeholder, url, bitmap -> {
+        canvas.updateImages();
+        if (full && page == imagePage && layer == originalLayer) setOriginalStatus("已加载原图", false);
+      }, () -> {
+        if (full && page == imagePage && layer == originalLayer) setOriginalStatus("重试加载原图", true);
+      }, true);
+    }
     canvas.layers.add(new PhotoLayer(layer, imagePage, full));
     canvas.addView(layer, new FrameLayout.LayoutParams(-1, -1));
     return layer;

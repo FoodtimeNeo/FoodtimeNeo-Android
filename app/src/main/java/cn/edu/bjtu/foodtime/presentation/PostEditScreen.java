@@ -27,6 +27,7 @@ final class PostEditScreen {
       String safe=Validation.safeRemoteImageReference(post.imageUrls().get(i));
       if(!safe.isEmpty()) a.drafts.putString(CommunityScreen.photoKey(a,slot++),safe);
     }
+    CommunityPollUi.hydrateFromPost(a, post);
   }
   static void show(MainActivity a,LinearLayout page,MainActivity.Route route) {
     CommunityPost post=a.repo.communityPost(route.id());
@@ -34,12 +35,23 @@ final class PostEditScreen {
     if(a.drafts.getLong(a.draftKey("editRevision"))==0)hydrate(a,post);
     a.heading(page,"","修改食记","提交后整帖暂时隐藏，重新审核通过后公开。点赞、评论、收藏、浏览量和原发布时间保留；转发来源不变。");
     LinearLayout editor=Ui.col(a);page.addView(editor);
-    CommunityScreen.photoEditor(a,editor,!post.repostOfId().isBlank());
+    boolean pollLocked = post.pollLocked() || "approved".equals(post.status());
+    CommunityScreen.photoEditor(a,editor,!post.repostOfId().isBlank() || CommunityPollUi.confirmedPoll(a)!=null);
     LinearLayout form=Ui.card(editor);
     EditText title=Ui.field(form,"食记标题",false,false);title.setTag("post-edit-title");
     title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(50)});
     EditText content=Ui.field(form,"动态正文",false,true);content.setTag("post-edit-content");
     content.setMinLines(5);content.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+    if (post.repostOfId().isBlank()) {
+      TextView pollToggle = Ui.button(a,
+          pollLocked ? "投票已锁定（过审后不可修改）"
+              : (CommunityPollUi.confirmedPoll(a) != null && !CommunityPollUi.isEditorOpen(a) ? "编辑投票" : "投票"),
+          false, () -> { if (!pollLocked) CommunityPollUi.toggleEditor(a); });
+      if (pollLocked) { pollToggle.setEnabled(false); pollToggle.setAlpha(0.55f); }
+      form.addView(pollToggle, new LinearLayout.LayoutParams(-1, -2));
+      Ui.gap(form, 6);
+    }
+    CommunityPollUi.renderComposer(a, form, pollLocked, !post.repostOfId().isBlank());
     DishPickerScreen.show(a,form);
     TextView error=Ui.text(a,"",14,Design.RED);error.setTag("post-edit-error");form.addView(error);
     error.addTextChangedListener(new android.text.TextWatcher(){
@@ -54,15 +66,18 @@ final class PostEditScreen {
         String heading=Validation.text(title.getText().toString(),50,"标题");
         String body=Validation.text(content.getText().toString(),2000,"正文");
         var photos=CommunityScreen.selectedPhotos(a);
-        if(photos.isEmpty()&&post.repostOfId().isBlank())throw new IllegalArgumentException("请保留至少1张图片");
+        var poll=CommunityPollUi.confirmedPoll(a);
+        boolean includePoll = poll != null || post.poll() != null;
+        if(photos.isEmpty()&&post.repostOfId().isBlank()&&poll==null)throw new IllegalArgumentException("请添加至少1张图片，或添加一个投票");
         String dish=a.drafts.getString(a.draftKey("linkedDishId"),"");
         long revision=a.drafts.getLong(a.draftKey("editRevision"));
-        String fingerprint=heading+"\n"+body+"\n"+String.join("|",photos)+"\n"+dish+"\n"+revision;
+        String pollPrint=poll==null?(includePoll?"none":""):(poll.question()+":"+String.join(",",poll.options()));
+        String fingerprint=heading+"\n"+body+"\n"+String.join("|",photos)+"\n"+dish+"\n"+revision+"\n"+pollPrint;
         if(!fingerprint.equals(a.drafts.getString(a.draftKey("editPayload"),""))){
           a.drafts.putString(a.draftKey("editPayload"),fingerprint);
           a.drafts.putString(a.draftKey("editRequest"),UUID.randomUUID().toString());
         }
-        var input=new PostEditRepository.Edit(heading,body,photos,dish,revision,a.drafts.getString(a.draftKey("editRequest"),""));
+        var input=new PostEditRepository.Edit(heading,body,photos,dish,revision,a.drafts.getString(a.draftKey("editRequest"),""),poll,includePoll);
         enable(editor,false);
         a.request(submit,error,()->a.repo.editCommunityPost(post.id(),input),()->{
           a.clearDraft(route);a.requireFreshContent("community-detail",post.id());a.requireFreshContent("community","");

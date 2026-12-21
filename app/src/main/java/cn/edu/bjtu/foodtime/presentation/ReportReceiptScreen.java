@@ -155,6 +155,7 @@ final class ReportReceiptScreen {
       case "post" -> "食记";
       case "comment" -> "评论";
       case "message" -> "私信";
+      case "user" -> "用户";
       default -> type;
     };
   }

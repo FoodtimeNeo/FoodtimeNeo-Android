@@ -40,6 +40,10 @@ public final class HttpTransport {
       .readTimeout(180, TimeUnit.SECONDS)
       .writeTimeout(180, TimeUnit.SECONDS)
       .build();
+  private static final OkHttpClient STREAM_CLIENT = CLIENT.newBuilder()
+      .readTimeout(0, TimeUnit.SECONDS)
+      .pingInterval(25, TimeUnit.SECONDS)
+      .build();
 
   public record Response(int status, String body, Map<String, List<String>> headers, String protocol) {
     public String header(String name) {
@@ -112,6 +116,41 @@ public final class HttpTransport {
   }
   public BinaryResponse bytes(String path,Map<String,String> headers) throws IOException {
     return exchange(CLIENT, "GET", path, null, null, headers);
+  }
+
+  public okhttp3.Call openSseCall(String path) throws IOException {
+    URI target = resolveSameOrigin(path);
+    var request = buildAuthenticatedGet(target, "text/event-stream");
+    return STREAM_CLIENT.newCall(request.build());
+  }
+
+  public okhttp3.WebSocket openWebSocket(String path, okhttp3.WebSocketListener listener) throws IOException {
+    URI target = resolveSameOrigin(path);
+    var request = buildAuthenticatedGet(target, "application/json");
+    String wsScheme = target.getScheme().equals("https") ? "wss" : "ws";
+    URI wsUri = URI.create(wsScheme + "://" + target.getAuthority() + target.getRawPath()
+        + (target.getRawQuery() == null ? "" : "?" + target.getRawQuery()));
+    request.url(wsUri.toString());
+    return STREAM_CLIENT.newWebSocket(request.build(), listener);
+  }
+
+  private URI resolveSameOrigin(String path) {
+    URI target = base.resolve(path.startsWith("/") ? path.substring(1) : path);
+    if (!base.getScheme().equals(target.getScheme()) || !base.getAuthority().equals(target.getAuthority())) {
+      throw new IllegalArgumentException("Requests must remain on the configured API origin");
+    }
+    return target;
+  }
+
+  private Request.Builder buildAuthenticatedGet(URI target, String accept) throws IOException {
+    var request = new Request.Builder().url(target.toString())
+        .header("Accept", accept).header("X-Foodtime-Client", "android");
+    synchronized (cookies) {
+      for (var header : cookies.get(target, Map.of()).entrySet()) {
+        if (!header.getValue().isEmpty()) request.header(header.getKey(), String.join("; ", header.getValue()));
+      }
+    }
+    return request;
   }
 
   private static Response text(BinaryResponse raw) {
