@@ -104,7 +104,7 @@ public final class ReportManagementRunner extends Instrumentation {
       tap("停用被举报用户");tap("确认");waitText("动作冲突，请重试");check(has("公开理由：已处理案例20"),"Failed action retains the decision list");
       tap("停用被举报用户");tap("确认");await("one actual action",()->stats().getInt("appliedActions")==1);
       check(requests("/actions").getJSONObject(1).getJSONObject("body").getString("actionType").equals("disable_user"),"Actual action remains explicit");
-      waitText("共 22 条已处理决定");tap("查看／回复追问");waitText("追问暂不可用");tap("刷新追问");waitText("共 21 条追问与回复");tap("下一页");waitText("结案后的第21条追问");check(has("结案后的第21条追问"),"Completed-case follow-up history paginates");
+      waitText("共 22 条已处理决定");tap("查看／回复追问");waitText("追问暂不可用");tap("重试读取");waitText("共 21 条追问与回复");tap("下一页");waitText("结案后的第21条追问");check(has("结案后的第21条追问"),"Completed-case follow-up history paginates");
       set("公开回复（最多500字）","管理员公开回复");set("内部备注（不公开，最多2000字）","管理内部备注");
       File image=new File(getTargetContext().getFilesDir(),"staff-evidence.jpg");
       Bitmap bitmap=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);
@@ -122,12 +122,12 @@ public final class ReportManagementRunner extends Instrumentation {
       check(has("内部备注（不公开）：管理内部备注"),"Staff-only note visible separately");shot("android-staff-followup");
       sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);waitText("公开理由：已处理案例21");check(has("公开理由：已处理案例20"),"Back restores completed tab and page");
       tap("申诉复核");waitText("本地申诉内容");tap("查看申诉详情");waitText("开始复核");tap("开始复核");waitText("申诉已被修改，请刷新");check(has("开始复核"),"Concurrent start leaves retry path");
-      tap("刷新详情");waitText("当前状态：已提交");tap("开始复核");waitText("保存复核结论");
+      tap("重新读取详情");waitText("当前状态：已提交");tap("开始复核");waitText("保存复核结论");
       check(requests("/start").getJSONObject(1).getString("query").contains("expectedRevision=2"),"Refresh uses latest appeal revision");
       tap("保存复核结论");waitText("请填写公开复核理由");check(requests("/resolve").length()==0,"Review reason required");
       set("公开复核理由（必填，最多500字）","本地公开复核结果");set("内部复核备注（不公开，可选）","内部复核记录");
       tap("保存复核结论");waitText("复核冲突，请刷新");check(field("公开复核理由（必填，最多500字）").equals("本地公开复核结果"),"Review conflict preserves draft");
-      tap("刷新详情");waitText("当前状态：复核中");tap("保存复核结论");waitText("复核结果：成立");
+      tap("重新读取详情");waitText("当前状态：复核中");tap("保存复核结论");waitText("复核结果：成立");
       check(stats().getInt("appliedActions")==1&&requests("/actions").length()==2,"Appeal resolution never automatically restores or punishes");
       check(requests("/resolve").getJSONObject(1).getJSONObject("body").getLong("expectedRevision")==4,"Resolve uses refreshed revision");
       check(has("内部备注（不公开）：内部复核记录"),"Internal review note stays distinct from public reason");shot("android-appeal-resolved");

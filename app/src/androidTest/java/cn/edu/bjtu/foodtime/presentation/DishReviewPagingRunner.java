@@ -157,9 +157,9 @@ public final class DishReviewPagingRunner extends Instrumentation {
       runOnMainSync(() -> editor(activity.root).requestRectangleOnScreen(new android.graphics.Rect(0,0,editor(activity.root).getWidth(),editor(activity.root).getHeight()),true));screenshot("draft-after-append");
       click("加载更多评论");await(() -> find(activity.root,"已显示 45 / 45 条评论")!=null);
       check(find(activity.root,"加载更多评论")==null,"Native load-more control disappears at the end");
-      total=0;click("刷新评论");await(() -> find(activity.root,"暂无评论")!=null);
-      check(find(activity.root,"暂无评分")!=null&&find(activity.root,"0 条评价 · 实时统计")!=null,"Refreshing resets the page and updates server-derived score/count");
-      check(find(activity.root,"已显示 0 / 0 条评论")!=null,"Empty page has a stable count and refresh action");
+      total=0;runOnMainSync(activity::redraw);await(() -> find(activity.root,"暂无评论")!=null);
+      check(find(activity.root,"暂无评分")!=null&&find(activity.root,"0 条评价 · 实时统计")!=null,"Reloading resets the page and updates server-derived score/count");
+      check(find(activity.root,"已显示 0 / 0 条评论")!=null,"Empty page has a stable count");
       role="admin";runOnMainSync(() -> activity.selectTab("admin"));await(() -> find(activity.root,"审核投稿")!=null);
       runOnMainSync(() -> activity.go("admin-audit",""));await(() -> find(activity.root,"AI 分诊：高风险 · 置信度 95%")!=null);
       check(find(activity.root,"标签：广告、辱骂")!=null&&find(activity.root,"诊断时间：2026-10-21 16:02")!=null,"Moderation maps AI labels and converts diagnosis time to Shanghai");

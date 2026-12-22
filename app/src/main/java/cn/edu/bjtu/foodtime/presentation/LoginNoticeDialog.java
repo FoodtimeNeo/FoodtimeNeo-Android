@@ -8,8 +8,12 @@ final class LoginNoticeDialog {
   private final CheckBox choice;
   private final TextView failure;
   private final LoginNoticeController controller;
+  private final String shownId;
+  private final long shownPopupRevision;
   LoginNoticeDialog(MainActivity activity, LoginNoticeController controller) {
     this.controller=controller;
+    this.shownId=controller.pending.id();
+    this.shownPopupRevision=controller.pending.popupRevision();
     LinearLayout body=Ui.col(activity);
     body.setPadding(Ui.dp(activity,20),Ui.dp(activity,12),Ui.dp(activity,20),Ui.dp(activity,8));
     body.addView(Ui.text(activity,cn.edu.bjtu.foodtime.domain.model.NoticeTimes.display(java.time.Instant.ofEpochMilli(controller.pending.publishedAt()).toString()),12,Design.MUTED));
@@ -28,6 +32,9 @@ final class LoginNoticeDialog {
     dialog.setCanceledOnTouchOutside(false);
     dialog.setOnCancelListener(d->controller.close());
     dialog.setOnShowListener(d->{dialog.getButton(-1).setOnClickListener(v->activity.confirmLoginNotice());update();});
+  }
+  boolean matches(cn.edu.bjtu.foodtime.domain.model.Models.Notice item){
+    return item!=null&&shownId.equals(item.id())&&shownPopupRevision==item.popupRevision();
   }
   void show(){dialog.show();dialog.getWindow().setBackgroundDrawable(Ui.shape(dialog.getContext(),Design.PAPER,Design.BORDER,20));}
   void update(){

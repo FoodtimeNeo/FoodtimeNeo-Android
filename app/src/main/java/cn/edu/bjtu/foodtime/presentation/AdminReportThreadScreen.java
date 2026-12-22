@@ -26,7 +26,6 @@ final class AdminReportThreadScreen {
   private AdminReportThreadScreen(MainActivity a,LinearLayout parent,String report) {
     activity=a;this.report=report;actor=a.repo.currentUser().id();prefix="staff-evidence:"+actor+":"+report;
     if(!a.drafts.containsKey(prefix+":request"))a.drafts.putString(prefix+":request",UUID.randomUUID().toString());
-    Ui.action(parent,"刷新追问",false,() -> load(page,false));
     feedback=Ui.col(a);parent.addView(feedback);rows=Ui.col(a);parent.addView(rows);Ui.gap(parent,16);
     content=ReportManagementUi.field(a,parent,"公开回复（最多500字）",500);
     note=ReportManagementUi.field(a,parent,"内部备注（不公开，最多2000字）",2000);
@@ -39,6 +38,8 @@ final class AdminReportThreadScreen {
     long current=++ticket;feedback.removeAllViews();
     TextView status=Ui.text(activity,"正在读取…",13,Design.MUTED),failure=Ui.text(activity,"",14,Design.RED);
     Ui.observeError(failure);feedback.addView(status);feedback.addView(failure);
+    TextView retry=Ui.button(activity,"重试读取",false,() -> load(number,latest));retry.setVisibility(android.view.View.GONE);
+    feedback.addView(retry);
     AtomicReference<Page<FollowUp>> result=new AtomicReference<>();
     activity.read(key+":"+current,null,failure,() -> {
       ReportManagementUi.requireActor(activity,actor);
@@ -48,6 +49,7 @@ final class AdminReportThreadScreen {
       result.set(data);
     },() -> {
       if(current!=ticket)return;
+      retry.setVisibility(android.view.View.GONE);
       var data=result.get();page=data.page();activity.drafts.putInt(prefix+":page",page);status.setText("共 "+data.total()+" 条追问与回复");rows.removeAllViews();
       for(FollowUp item:data.items()) {
         var card=Ui.card(rows);
@@ -59,7 +61,7 @@ final class AdminReportThreadScreen {
       }
       if(page>1){Ui.action(rows,"上一页",false,() -> load(page-1,false));Ui.gap(rows,12);}
       if(data.hasMore())Ui.action(rows,"下一页",false,() -> load(page+1,false));
-    },() -> {if(current==ticket)status.setText("");});
+    },() -> {if(current==ticket){status.setText("");if(failure.length()>0)retry.setVisibility(android.view.View.VISIBLE);}});
   }
   private void submit() {
     String text=content.getText().toString().strip(),internal=ReportManagementUi.nullable(note);

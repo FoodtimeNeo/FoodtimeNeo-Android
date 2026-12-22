@@ -15,18 +15,47 @@ import java.util.concurrent.atomic.AtomicReference;
 final class AdminNoticesScreen {
   private static void guard(MainActivity a){if(a.repo.currentUser()==null||!"superadmin".equals(a.repo.currentUser().role()))throw new IllegalStateException("需要平台管理员权限");}
   static void create(MainActivity a,LinearLayout page,MainActivity.Route route){
-    guard(a);a.heading(page,"",route.id().isBlank()?"创建公告":"编辑公告","每条公告独立启停和排期，草稿不会发布或弹出。");
+    guard(a);
+    String raw=route.id()==null?"":route.id();
+    boolean reusing=raw.startsWith("reuse:");
+    String targetId=reusing?raw.substring(6):raw;
+    a.heading(page,"",reusing||targetId.isBlank()?"创建公告":"编辑公告","每条公告独立启停和排期，草稿不会发布或弹出。");
     LinearLayout body=Ui.col(a);page.addView(body);TextView error=error(a,page);
-    if(route.id().isBlank()){editor(a,body,route,null);return;}
-    Ui.action(page,"重新读取公告",false,()->readEditor(a,body,error,route));readEditor(a,body,error,route);
+    if(targetId.isBlank()){editor(a,body,route,null,false);return;}
+    TextView retry=Ui.button(a,"重试",false,()->readEditor(a,body,error,route,targetId,reusing));
+    retry.setVisibility(View.GONE);
+    page.addView(retry);
+    error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int af){}public void onTextChanged(CharSequence s,int st,int b,int c){retry.setVisibility(s.length()>0?View.VISIBLE:View.GONE);}public void afterTextChanged(Editable e){}});
+    readEditor(a,body,error,route,targetId,reusing);
   }
-  private static void readEditor(MainActivity a,LinearLayout body,TextView error,MainActivity.Route route){
+  private static void readEditor(MainActivity a,LinearLayout body,TextView error,MainActivity.Route route,String targetId,boolean reusing){
+    error.setText("");
     AtomicReference<AdminNotice> result=new AtomicReference<>();
-    a.read("notice-editor:"+System.identityHashCode(body)+":"+UUID.randomUUID(),null,error,()->result.set(a.repo.adminNotice(route.id())),()->{body.removeAllViews();editor(a,body,route,result.get());},()->{});
+    a.read("notice-editor:"+System.identityHashCode(body)+":"+UUID.randomUUID(),null,error,()->result.set(a.repo.adminNotice(targetId)),()->{body.removeAllViews();editor(a,body,route,result.get(),reusing);},()->{});
   }
   private static TextView error(MainActivity a,LinearLayout page){TextView error=Ui.text(a,"",14,Design.RED);Ui.observeError(error);page.addView(error);return error;}
-  private static void editor(MainActivity a,LinearLayout body,MainActivity.Route route,AdminNotice row){
-    NoticeSchedule value=row==null?new NoticeSchedule("","","","",false,false,true):row.schedule();
+  private static NoticeSchedule reusedSchedule(NoticeSchedule base){
+    String expires=base.expiresOn(),endsAt=base.displayEndsAt();
+    long nowMs=System.currentTimeMillis();boolean expired=false;
+    if(!endsAt.isBlank()){
+      try{if(java.time.Instant.parse(endsAt).toEpochMilli()<=nowMs)expired=true;}catch(RuntimeException ignored){}
+    }else if(!expires.isBlank()){
+      try{
+        long endDayMs=java.time.LocalDate.parse(expires).plusDays(1).atStartOfDay().toInstant(NoticeTimes.ZONE).toEpochMilli();
+        if(endDayMs<=nowMs)expired=true;
+      }catch(RuntimeException ignored){}
+    }
+    return new NoticeSchedule("","",expired?"":endsAt,expired?"":expires,base.isUpdate(),false,true,base.rolloutBatchSize(),base.rolloutIntervalMs(),null);
+  }
+  private static void submitSave(MainActivity a,NoticeScheduleFields fields,EditText content,List<TextView> buttons,TextView save,TextView failure,MainActivity.Route route,String saveTargetId,String markdown,NoticeSchedule schedule,boolean publish){
+    fields.setEnabled(false);content.setEnabled(false);for(TextView button:buttons)button.setEnabled(false);
+    a.request(save,failure,()->a.repo.saveNotice(saveTargetId,markdown,schedule),()->{
+      a.clearDraft(route);a.clearDraft(new MainActivity.Route("admin-notices",""));a.message(publish?"发布计划已保存":"草稿已保存，不会发布或弹出");a.replaceRoute("admin-notices","");
+    });
+  }
+  private static void editor(MainActivity a,LinearLayout body,MainActivity.Route route,AdminNotice row,boolean reusing){
+    NoticeSchedule value=row==null?new NoticeSchedule("","","","",false,false,true):reusing?reusedSchedule(row.schedule()):row.schedule();
+    String saveTargetId=reusing?"":(route.id()==null?"":route.id());
     NoticeScheduleFields fields=new NoticeScheduleFields(a,body,value);
     String contentKey=a.draftKey("Markdown 内容");if(!a.drafts.containsKey(contentKey))a.drafts.putString(contentKey,row==null?"":row.content());
     EditText content=Ui.field(body,"Markdown 内容",false,true);content.setFilters(new InputFilter[]{new InputFilter.LengthFilter(20000)});content.setMinLines(10);
@@ -41,10 +70,17 @@ final class AdminNoticesScreen {
       save.setOnClickListener(view->{
         if(a.operationInFlight())return;String markdown=content.getText().toString();NoticeSchedule schedule;
         try{if(markdown.isBlank())throw new IllegalArgumentException("内容不能为空");schedule=fields.value(publish);}catch(RuntimeException invalid){failure.setText(invalid.getMessage());return;}
-        fields.setEnabled(false);content.setEnabled(false);for(TextView button:buttons)button.setEnabled(false);
-        a.request(save,failure,()->a.repo.saveNotice(route.id(),markdown,schedule),()->{
-          a.clearDraft(route);a.clearDraft(new MainActivity.Route("admin-notices",""));a.message(publish?"发布计划已保存":"草稿已保存，不会发布或弹出");a.replaceRoute("admin-notices","");
-        });
+        if(!reusing&&!saveTargetId.isBlank()&&value.published()&&publish&&schedule.enabled()){
+          new AlertDialog.Builder(a)
+              .setTitle("是否刷新用户弹窗状态？")
+              .setMessage("当前公告已发布且启用了弹窗。若选择刷新弹窗，此前勾选过“下次不再显示”的用户也将再次收到本次更新弹窗；若仅保存修改，已勾选不再弹出的用户不会再次弹窗（仍可在信箱查看）。")
+              .setPositiveButton("保存并刷新弹窗",(d,w)->submitSave(a,fields,content,buttons,save,failure,route,saveTargetId,markdown,schedule.withRefreshPopup(true),true))
+              .setNeutralButton("仅保存修改",(d,w)->submitSave(a,fields,content,buttons,save,failure,route,saveTargetId,markdown,schedule.withRefreshPopup(false),true))
+              .setNegativeButton("取消",null)
+              .show();
+          return;
+        }
+        submitSave(a,fields,content,buttons,save,failure,route,saveTargetId,markdown,schedule,publish);
       });
     }
   }
@@ -55,7 +91,7 @@ final class AdminNoticesScreen {
     NoticeList(MainActivity a,LinearLayout page){
       this.a=a;a.heading(page,"","公告管理","每类只弹最新有效一条，先更新公告，再普通公告；过期公告仍在信箱留档。时间为 UTC+8。");
       Ui.action(page,"创建公告",false,()->a.go("admin-notice-create",""));query=Ui.field(page,"搜索标题",false,false);
-      refresh=Ui.button(a,"搜索 / 刷新",false,()->load(1));page.addView(refresh);error=error(a,page);status=Ui.text(a,"",14,Design.MUTED);page.addView(status);
+      refresh=Ui.button(a,"搜索",false,()->load(1));page.addView(refresh);error=error(a,page);status=Ui.text(a,"",14,Design.MUTED);page.addView(status);
       error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){if(s.length()>0){writing=false;controls();}}public void afterTextChanged(Editable text){}});
       rows=Ui.col(a);page.addView(rows);paging=Ui.row(a);page.addView(paging);page.post(()->{if(page.isAttachedToWindow())load(1);});
     }
@@ -76,7 +112,7 @@ final class AdminNoticesScreen {
         card.addView(Ui.text(a,"弹窗截止："+(!plan.expiresOn().isBlank()?plan.expiresOn()+" 当天结束（UTC+8）":plan.displayEndsAt().isBlank()?"不设截止时间":NoticeTimes.display(plan.displayEndsAt())),13,Design.MUTED));
         if(!row.recalledAt().isBlank())card.addView(Ui.text(a,"撤回时间："+NoticeTimes.display(row.recalledAt()),13,Design.RED));
         if(!row.rolloutState().isBlank())card.addView(Ui.text(a,"分批推送："+row.rolloutDispatched()+" / "+row.rolloutTotal()+"（"+row.rolloutState()+(row.serverLoadLevel().isBlank()?"":" · 负载 "+row.serverLoadLevel())+"）",12,Design.MUTED));
-        action(card,"编辑",()->a.go("admin-notice-create",row.id()));action(card,"查看全文",()->preview(a,row.content()));
+        action(card,"编辑",()->a.go("admin-notice-create",row.id()));action(card,"复用为新公告",()->a.go("admin-notice-create","reuse:"+row.id()));action(card,"查看全文",()->preview(a,row.content()));
         if(plan.published()&&!"recalled".equals(row.status())){
           action(card,plan.enabled()?"停用弹窗":"启用弹窗",()->toggle(row));
           action(card,"撤回公告",()->recall(row));

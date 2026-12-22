@@ -22,11 +22,14 @@ final class BlockedUsersScreen {
   private BlockedUsersScreen(MainActivity a,LinearLayout page) {
     this.a=a;
     a.heading(page,"","黑名单","拉黑期间双方无法发送私信，已有会话记录会保留。");
-    refresh=Ui.button(a,"刷新列表",false,()->load(current==null?1:current.page()));page.addView(refresh);
     error=Ui.text(a,"",14,Design.RED);error.setTag("blocklist-error");Ui.observeError(error);page.addView(error);
+    refresh=Ui.button(a,"重试",false,()->load(current==null?1:current.page()));refresh.setVisibility(View.GONE);page.addView(refresh);
     error.addTextChangedListener(new TextWatcher(){
       public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-      public void onTextChanged(CharSequence s,int start,int before,int count){if(s.length()>0)setBusy(false);}
+      public void onTextChanged(CharSequence s,int start,int before,int count){
+        refresh.setVisibility(s.length()>0?View.VISIBLE:View.GONE);
+        if(s.length()>0)setBusy(false);
+      }
       public void afterTextChanged(Editable s){}
     });
     status=Ui.text(a,"",14,Design.MUTED);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);page.addView(status);

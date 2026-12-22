@@ -54,7 +54,7 @@ final class FollowListScreen {
       page.addView(tabRow);Ui.gap(page,12);
       LinearLayout caption=Ui.row(a);TextView order=Ui.text(a,fans?"最近关注你的用户":"按关注时间从新到旧",14,Design.MUTED);
       caption.addView(order,new LinearLayout.LayoutParams(0,-2,1));
-      refresh=button(a,"刷新");refresh.setTag("follow-refresh");refresh.setTextColor(Design.RED);
+      refresh=button(a,"重试");refresh.setTag("follow-refresh");refresh.setTextColor(Design.RED);refresh.setVisibility(View.GONE);
       refresh.setOnClickListener(v->load(false));caption.addView(refresh);page.addView(caption);
       headerError=error(a);headerError.setTag("follow-refresh-error");page.addView(headerError);Ui.gap(page,8);
       rows=Ui.col(a);rows.setTag("follow-rows");page.addView(rows,new LinearLayout.LayoutParams(-1,-2));
@@ -69,7 +69,7 @@ final class FollowListScreen {
       boolean busy=loading||writing;
       User actor=a.repo.currentUser();if(actor!=null){tabs[0].setText("关注 · "+actor.followingCount());tabs[1].setText("粉丝 · "+actor.followerCount());}
       for(Button tab:tabs){tab.setEnabled(!busy);tab.setAlpha(busy?.55f:1f);}
-      refresh.setEnabled(!busy);refresh.setText(loading?"加载中…":"刷新");refresh.setAlpha(busy?.55f:1f);
+      refresh.setVisibility(headerError.length()>0?View.VISIBLE:View.GONE);refresh.setEnabled(!busy);refresh.setText(loading?"加载中…":"重试");refresh.setAlpha(busy?.55f:1f);
       more.setEnabled(!busy);more.setText(loading?"加载中…":"加载更多");more.setAlpha(busy?.55f:1f);
       for(Person person:people.values())paintPerson(person);
     }
@@ -90,7 +90,7 @@ final class FollowListScreen {
     void load(boolean append) {
       if(loading||writing||a.operationInFlight())return;
       headerError.setText("");footerError.setText("");
-      loading=true;controls();status.setText(append?"正在加载更多…":"正在刷新…");
+      loading=true;controls();status.setText(append?"正在加载更多…":"正在加载…");
       TextView error=append?footerError:headerError;
       a.read("follow-list:"+fans,append?more:refresh,error,
           ()->{if(append)a.repo.loadMoreFollows(fans);else a.repo.loadFollows(fans);},

@@ -1,5 +1,13 @@
 package cn.edu.bjtu.foodtime.presentation;
 
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.text.InputFilter;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -362,24 +370,21 @@ final class CommunityPollUi {
     if (poll.resultsVisible()) {
       for (CommunityPollOption opt : poll.options()) {
         boolean mine = opt.id().equals(poll.myOptionId());
-        FrameLayout box = new FrameLayout(a);
-        box.setBackground(Ui.shape(a, Design.PAPER, mine ? Design.RED : Design.BORDER, 10));
-        View bar = new View(a);
-        bar.setBackground(Ui.shape(a, mine ? Design.RED_SOFT : Design.KRAFT_SOFT, 0, 10));
         double pct = opt.percentage() == null ? 0.0 : Math.max(0.0, Math.min(100.0, opt.percentage()));
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(0, -1);
-        box.addView(bar, barLp);
-        box.post(() -> {
-          int w = Math.max(0, Math.round(box.getWidth() * (float) (pct / 100.0)));
-          if (bar.getLayoutParams().width != w) {
-            bar.getLayoutParams().width = w;
-            bar.requestLayout();
-          }
-        });
 
         LinearLayout row = Ui.row(a);
+        row.setTag("poll-result:" + opt.id());
         row.setPadding(Ui.dp(a, 12), Ui.dp(a, 10), Ui.dp(a, 12), Ui.dp(a, 10));
         row.setGravity(Gravity.CENTER_VERTICAL);
+        // Draw the progress fill directly on the row background so ScrollView(fillViewport) never
+        // stretches a MATCH_PARENT child bar to full screen and crushes sibling options or comments.
+        row.setBackground(new PollResultDrawable(
+            Design.PAPER,
+            mine ? Design.RED_SOFT : Design.KRAFT_SOFT,
+            mine ? Design.RED : Design.BORDER,
+            Ui.dp(a, 10),
+            Ui.dp(a, 1),
+            (float) (pct / 100.0)));
         TextView label = Ui.text(a, opt.label() + (mine ? " · 已选" : ""), 14, mine ? Design.RED : Design.INK);
         if (mine) label.setTypeface(android.graphics.Typeface.create(Design.body(), android.graphics.Typeface.BOLD));
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
@@ -387,12 +392,14 @@ final class CommunityPollUi {
         String pctLabel = pct == Math.rint(pct)
             ? String.format(Locale.US, "%.0f%%", pct)
             : String.format(Locale.US, "%.1f%%", pct);
-        row.addView(Ui.text(a, count + " 票 · " + pctLabel, 12, mine ? Design.RED : Design.MUTED));
-        box.addView(row, new FrameLayout.LayoutParams(-1, -2));
+        TextView stats = Ui.text(a, count + " 票 · " + pctLabel, 12, mine ? Design.RED : Design.MUTED);
+        LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(-2, -2);
+        statsLp.leftMargin = Ui.dp(a, 8);
+        row.addView(stats, statsLp);
 
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
         blp.bottomMargin = Ui.dp(a, 8);
-        card.addView(box, blp);
+        card.addView(row, blp);
       }
       return;
     }
@@ -537,6 +544,65 @@ final class CommunityPollUi {
     if (normalized.size() < 2) throw new IllegalArgumentException("至少填写 2 个非空选项");
     if (normalized.size() > MAX_OPTIONS) throw new IllegalArgumentException("最多支持 6 个选项");
     return new CommunityPollInput(question, normalized);
+  }
+
+  private static final class PollResultDrawable extends Drawable {
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final float radius;
+    private final float strokeWidth;
+    private final float ratio;
+    private final RectF rect = new RectF();
+    private final Path clip = new Path();
+
+    PollResultDrawable(int fillColor, int barColor, int strokeColor,
+        float radius, float strokeWidth, float ratio) {
+      this.fillPaint.setColor(fillColor);
+      this.barPaint.setColor(barColor);
+      this.strokePaint.setColor(strokeColor);
+      this.strokePaint.setStyle(Paint.Style.STROKE);
+      this.strokePaint.setStrokeWidth(strokeWidth);
+      this.radius = radius;
+      this.strokeWidth = strokeWidth;
+      this.ratio = Math.max(0f, Math.min(1f, ratio));
+    }
+
+    @Override public void draw(Canvas canvas) {
+      Rect b = getBounds();
+      if (b.isEmpty()) return;
+      float inset = strokeWidth / 2f;
+      rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+      canvas.drawRoundRect(rect, radius, radius, fillPaint);
+      if (ratio > 0f) {
+        clip.reset();
+        clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+        int saved = canvas.save();
+        canvas.clipPath(clip);
+        canvas.drawRect(b.left, b.top, b.left + b.width() * ratio, b.bottom, barPaint);
+        canvas.restoreToCount(saved);
+      }
+      canvas.drawRoundRect(rect, radius, radius, strokePaint);
+    }
+
+    @Override public void setAlpha(int alpha) {
+      fillPaint.setAlpha(alpha);
+      barPaint.setAlpha(alpha);
+      strokePaint.setAlpha(alpha);
+      invalidateSelf();
+    }
+
+    @Override public void setColorFilter(ColorFilter colorFilter) {
+      fillPaint.setColorFilter(colorFilter);
+      barPaint.setColorFilter(colorFilter);
+      strokePaint.setColorFilter(colorFilter);
+      invalidateSelf();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public int getOpacity() {
+      return PixelFormat.TRANSLUCENT;
+    }
   }
 
   private CommunityPollUi() {}

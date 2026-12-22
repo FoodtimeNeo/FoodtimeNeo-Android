@@ -96,7 +96,8 @@ public class MainActivity extends Activity {
       return;
     }
     // A displayed Dialog owns window focus; its save/error state must still update.
-    if(loginNoticeDialog!=null){loginNoticeDialog.update();return;}
+    if(loginNoticeDialog!=null&&loginNoticeDialog.matches(loginNotices.pending)){loginNoticeDialog.update();return;}
+    if(loginNoticeDialog!=null){loginNoticeDialog.dialog.dismiss();loginNoticeDialog=null;}
     if(!foreground||!contentReady||pageFailed||navigationLoading||stateSaved||writeInFlight||!hasWindowFocus()||repo.currentUser()==null)return;
     loginNoticeDialog=new LoginNoticeDialog(this,loginNotices);loginNoticeDialog.show();
   }
@@ -458,11 +459,18 @@ public class MainActivity extends Activity {
   private void showUpdateDialog(AppRelease info) {
     if (isFinishing() || isDestroyed()) { maybeReleaseUpdateGate(); return; }
     boolean forced = cn.edu.bjtu.foodtime.domain.model.ReleaseVersion.forced(info,cn.edu.bjtu.foodtime.BuildConfig.VERSION_CODE);
-    String notes = info.notes() == null || info.notes().isBlank()
-        ? "建议更新到最新版本，获得最新功能与修复。" : info.notes();
+    String notes = cn.edu.bjtu.foodtime.domain.model.ReleaseVersion.formatNotes(info.notes());
+    ScrollView bodyScroll = new ScrollView(this);
+    LinearLayout body = Ui.col(this);
+    body.setPadding(Ui.dp(this, 24), Ui.dp(this, 14), Ui.dp(this, 24), Ui.dp(this, 8));
+    TextView notesView = Ui.text(this, notes, 15, Design.INK);
+    notesView.setIncludeFontPadding(true);
+    notesView.setLineSpacing(Ui.dp(this, 8), 1.25f);
+    body.addView(notesView, new LinearLayout.LayoutParams(-1, -2));
+    bodyScroll.addView(body);
     AlertDialog.Builder builder = new AlertDialog.Builder(this)
         .setTitle("发现新版本 " + cn.edu.bjtu.foodtime.domain.model.ReleaseVersion.display(info.versionName()))
-        .setMessage(notes)
+        .setView(bodyScroll)
         .setCancelable(!forced)
         .setPositiveButton("立即更新", (prompt, which) -> startUpdate(info, forced));
     if (!forced) builder.setNegativeButton("稍后更新", null);
@@ -1133,12 +1141,6 @@ public class MainActivity extends Activity {
       peerRow.setOnClickListener(v -> go("community-author", conversation.other().id()));
     }
     bar.addView(peerRow,new LinearLayout.LayoutParams(0,Ui.dp(this,48),1));
-    TextView refresh=Ui.button(this,"↻",false,()->{});
-    refresh.setContentDescription("刷新私信");
-    refresh.setOnClickListener(v->read("chat-header-refresh:"+route().id(),v,null,
-        ()->repo.refresh(new ContentRequest(ContentRequest.Query.CONVERSATIONS,route().id())),
-        this::refreshContent,()->{}));
-    bar.addView(refresh,new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,48)));
     if (conversation != null) {
       TextView safety = Ui.button(this, "⋯", false, () -> {});
       safety.setContentDescription("私信拉黑管理");

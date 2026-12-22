@@ -59,7 +59,7 @@ final class CommunityDiscoveryScreen {
     }
     authorHeader = Ui.col(activity);
     page.addView(authorHeader);
-    search = Ui.button(activity, input == null ? "刷新食记" : "搜索", false, this::search);
+    search = Ui.button(activity, "搜索", false, this::search);
     if (!authorId.isEmpty()) search.setVisibility(View.GONE);
     page.addView(search);
     status = Ui.text(activity, "", 14, Design.MUTED);

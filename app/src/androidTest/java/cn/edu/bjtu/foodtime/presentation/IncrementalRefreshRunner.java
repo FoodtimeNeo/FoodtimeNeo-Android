@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.TextView;
 import cn.edu.bjtu.foodtime.data.local.LocalRepository;
+import cn.edu.bjtu.foodtime.domain.repository.ContentRequest;
 import cn.edu.bjtu.foodtime.domain.model.Models.*;
 import cn.edu.bjtu.foodtime.domain.repository.FoodtimeRepository;
 import java.lang.reflect.InvocationTargetException;
@@ -103,9 +104,11 @@ public final class IncrementalRefreshRunner extends Instrumentation {
         check(updated!=null,"Only the message region receives updated data");
         check(updated.getWidth()>0&&updated.getHeight()>0,"Message bubble must render visible text");
       });
-      View refresh=find(activity.root,view->"刷新私信".contentEquals(view.getContentDescription()==null?"":view.getContentDescription()));
-      main(refresh::performClick);await(refresh::isEnabled);
-      main(()->check(composer()==input&&input.getText().toString().equals("保留草稿"),"Explicit refresh preserves composer and draft"));
+      main(()->activity.read("chat-refresh:"+activity.route().id(),null,null,
+          ()->activity.repo.refresh(new ContentRequest(ContentRequest.Query.CONVERSATIONS,activity.route().id())),
+          activity::refreshContent,()->{}));
+      await(()->!activity.isPageLoading());
+      main(()->check(composer()==input&&input.getText().toString().equals("保留草稿"),"Background refresh preserves composer and draft"));
       main(()->text("发送").performClick());
       await(()->input.getText().length()==0);
       main(()->{

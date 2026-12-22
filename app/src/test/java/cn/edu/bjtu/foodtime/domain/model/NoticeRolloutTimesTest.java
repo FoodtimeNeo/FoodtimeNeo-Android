@@ -55,5 +55,11 @@ public class NoticeRolloutTimesTest {
         "", "", "", "", "none", blank, false, true, true, "", "60001"));
     assertThrows(IllegalArgumentException.class, () -> NoticeTimes.resolve(
         "", "", "", "", "none", blank, false, true, true, "", "ms"));
+
+    NoticeSchedule withRefresh = defaulted.withRefreshPopup(true);
+    assertEquals(Boolean.TRUE, withRefresh.refreshPopup());
+    assertEquals(Boolean.FALSE, withRefresh.withRefreshPopup(false).refreshPopup());
+    Models.Notice defaultNotice = new Models.Notice("n1", "# 标题", 1000L);
+    assertEquals(1L, defaultNotice.popupRevision());
   }
 }

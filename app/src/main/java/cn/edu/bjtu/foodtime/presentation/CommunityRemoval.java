@@ -43,10 +43,10 @@ final class CommunityRemoval {
           if(failure==null){dialog.dismiss();a.message(absent[0]?"内容已不可见，已更新页面":post?"帖子已删除":"评论已删除");success.run();return;}
           if(failure instanceof RepositoryException e){
             uncertain[0]=e.status()==0||e.status()>=500;
-            error.setText(uncertain[0]?"结果暂未确认，请先刷新确认，避免重复删除。":e.getMessage());
+            error.setText(uncertain[0]?"结果暂未确认，请重新核对操作结果，避免重复删除。":e.getMessage());
             if(e.status()==403)positive.setEnabled(false);
           }else error.setText("删除暂时失败，请稍后重试。");
-          if(uncertain[0])positive.setText("刷新确认结果");
+          if(uncertain[0])positive.setText("重新核对结果");
         });
       });
     });

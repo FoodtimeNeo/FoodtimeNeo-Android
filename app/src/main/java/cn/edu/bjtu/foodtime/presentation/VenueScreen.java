@@ -65,16 +65,20 @@ final class VenueScreen {
           Ui.action(card, "查看评论", false, () -> a.go("venue-reviews", type + "~" + id + "~all"));
         };
     paint.run();
-    TextView retry = Ui.button(a, "刷新评分", false, () -> {});
+    TextView retry = Ui.button(a, "重试", false, () -> {});
+    retry.setVisibility(View.GONE);
     retry.setOnClickListener(
-        v ->
-            a.read(
-                "venue-summary:" + type + id,
-                v,
-                error,
-                () -> a.repo.loadVenueSummary(type, id),
-                paint,
-                () -> {}));
+        v -> {
+          error.setText("");
+          retry.setVisibility(View.GONE);
+          a.read(
+              "venue-summary:" + type + id,
+              v,
+              error,
+              () -> a.repo.loadVenueSummary(type, id),
+              paint,
+              () -> retry.setVisibility(error.length() > 0 ? View.VISIBLE : View.GONE));
+        });
     card.addView(retry);
     a.read(
         "venue-summary:" + type + id,
@@ -82,7 +86,7 @@ final class VenueScreen {
         error,
         () -> a.repo.loadVenueSummary(type, id),
         paint,
-        () -> {});
+        () -> retry.setVisibility(error.length() > 0 ? View.VISIBLE : View.GONE));
   }
 
   static void reviews(MainActivity a, LinearLayout page, MainActivity.Route route) {
@@ -94,7 +98,7 @@ final class VenueScreen {
     final MainActivity.Route route;
     final String type, id, rating, owner;
     final LinearLayout summary, privateList, list;
-    final TextView error, more, total;
+    final TextView error, retry, more, total;
     final Map<String, RootCard> cards = new LinkedHashMap<>();
     boolean loading;
     long until = System.currentTimeMillis() + 30000;
@@ -109,20 +113,23 @@ final class VenueScreen {
       rating = p.length > 2 ? p[2] : "all";
       owner = a.repo.currentUser().id();
       Snapshot snapshot = a.repo.venue(type, id);
-      if (snapshot == null) throw new IllegalStateException("请刷新点评数据");
+      if (snapshot == null) throw new IllegalStateException("请重新进入点评页");
       a.heading(
           page, "", snapshot.target().name() + " · 点评", type.equals("hall") ? "餐厅整体体验" : "档口整体体验");
       summary = Ui.card(page);
       error = Ui.text(a, "", 14, Design.RED);
       page.addView(error);
-      Ui.action(
-          page,
-          "刷新点评",
-          false,
-          () -> {
-            until = System.currentTimeMillis() + 30000;
-            load(false);
-          });
+      retry =
+          Ui.button(
+              a,
+              "重试",
+              false,
+              () -> {
+                until = System.currentTimeMillis() + 30000;
+                load(false);
+              });
+      retry.setVisibility(View.GONE);
+      page.addView(retry);
       Ui.gap(page, 16);
       page.addView(Ui.title(a, "评论", 25));
       privateList = Ui.col(a);
@@ -197,6 +204,8 @@ final class VenueScreen {
     void load(boolean append) {
       if (loading || !active()) return;
       loading = true;
+      error.setText("");
+      retry.setVisibility(View.GONE);
       a.read(
           "venue-list:" + type + id,
           append ? more : null,
@@ -206,7 +215,10 @@ final class VenueScreen {
             paint();
             schedule();
           },
-          () -> loading = false);
+          () -> {
+            loading = false;
+            retry.setVisibility(error.length() > 0 ? View.VISIBLE : View.GONE);
+          });
     }
 
     void paint() {
@@ -442,14 +454,18 @@ final class VenueScreen {
       parent.addView(panel);
       error = Ui.text(a, "", 14, Design.RED);
       panel.addView(error);
-      Ui.action(
-          panel,
-          "刷新回复",
-          false,
-          () -> {
-            until = System.currentTimeMillis() + 30000;
-            load(false, false);
-          });
+      TextView retry =
+          Ui.button(
+              a,
+              "重试",
+              false,
+              () -> {
+                until = System.currentTimeMillis() + 30000;
+                load(false, false);
+              });
+      retry.setTag("venue-reply-retry:" + id);
+      retry.setVisibility(View.GONE);
+      panel.addView(retry);
       list = Ui.col(a);
       privateList = Ui.col(a);
       panel.addView(list);
@@ -515,6 +531,9 @@ final class VenueScreen {
     void load(boolean more, boolean mineMore) {
       if (loading || !active()) return;
       loading = true;
+      error.setText("");
+      View retry = panel.findViewWithTag("venue-reply-retry:" + id);
+      if (retry != null) retry.setVisibility(View.GONE);
       a.read(
           "venue-replies:" + id,
           null,
@@ -525,7 +544,10 @@ final class VenueScreen {
             paint();
             schedule();
           },
-          () -> loading = false);
+          () -> {
+            loading = false;
+            if (retry != null) retry.setVisibility(error.length() > 0 ? View.VISIBLE : View.GONE);
+          });
     }
 
     void paint() {

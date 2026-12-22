@@ -2148,6 +2148,7 @@ public final class RemoteRepository implements FoodtimeRepository {
     try {
       if (value.rolloutBatchSize() != null) obj.put("rolloutBatchSize", value.rolloutBatchSize());
       if (value.rolloutIntervalMs() != null) obj.put("rolloutIntervalMs", value.rolloutIntervalMs());
+      if (value.refreshPopup() != null) obj.put("refreshPopup", value.refreshPopup());
     } catch (JSONException ignored) {}
     return obj;
   }
@@ -2166,7 +2167,8 @@ public final class RemoteRepository implements FoodtimeRepository {
     long ends = time(j, "displayEndsAt");
     long recalled = time(j, "recalledAt");
     boolean enabled = !j.has("enabled") || j.optBoolean("enabled", true);
-    return new Notice(text(j,"id"), text(j,"content"), pub, j.optBoolean("isUpdate"), starts, ends, recalled, enabled);
+    long popupRev = Math.max(1L, j.optLong("popupRevision", 1L));
+    return new Notice(text(j,"id"), text(j,"content"), pub, j.optBoolean("isUpdate"), starts, ends, recalled, enabled, popupRev);
   }
   private Message message(JSONObject j) {
     return new Message(text(j,"id"),text(j,"title"),text(j,"body"),text(j,"category"),
