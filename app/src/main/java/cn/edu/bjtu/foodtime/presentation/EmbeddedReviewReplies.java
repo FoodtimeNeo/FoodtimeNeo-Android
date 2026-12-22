@@ -55,11 +55,12 @@ final class EmbeddedReviewReplies {
   private void load(View trigger,boolean more) {
     if(loading) return;
     loading=true;
+    error.setText("");
     progress.setVisibility(View.VISIBLE);
     a.read("review-replies:"+root,trigger,error,
         () -> {if(more) a.repo.loadMoreReplies(root);else a.repo.loadReviewReplies(root);},
-        () -> {needsReload=false;paint();},
-        () -> {loading=false;progress.setVisibility(View.GONE);});
+        () -> {needsReload=false;},
+        () -> {loading=false;progress.setVisibility(View.GONE);paint();});
   }
   private void paint() {
     progress.setVisibility(loading&&expanded()?View.VISIBLE:View.GONE);
@@ -72,12 +73,14 @@ final class EmbeddedReviewReplies {
     LinearLayout heading=Ui.row(a);panel.addView(heading);
     TextView title=Ui.text(a,"回复 "+total,14,Design.INK);title.setTypeface(Design.body(),android.graphics.Typeface.BOLD);
     heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-    TextView refresh=ReviewActions.button(a,"刷新",() -> {});heading.addView(refresh);
-    refresh.setContentDescription("刷新回复");refresh.setOnClickListener(v -> load(v,false));
-    refresh.setEnabled(!loading);
+    if(error.length()>0) {
+      TextView retry=ReviewActions.button(a,"重试",() -> {});heading.addView(retry);
+      retry.setContentDescription("重试加载回复");retry.setOnClickListener(v -> load(v,false));
+      retry.setEnabled(!loading);
+    }
     ReplyPage replies=a.repo.reviewReplies(root);
     if(replies.items().isEmpty()) {
-      panel.addView(Ui.text(a,a.repo.hasLoadedReviewReplies(root)?"还没有已公开的回复，来聊聊这道菜吧。":"尚未加载回复，可点击刷新重试。",14,Design.MUTED));
+      panel.addView(Ui.text(a,a.repo.hasLoadedReviewReplies(root)?"还没有已公开的回复，来聊聊这道菜吧。":(loading?"正在加载回复…":"尚未加载回复，请重试。"),14,Design.MUTED));
       Ui.gap(panel,8);
     }
     for(ReviewReply row:replies.items()) {

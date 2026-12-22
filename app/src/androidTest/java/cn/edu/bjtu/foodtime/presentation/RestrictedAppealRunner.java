@@ -80,7 +80,7 @@ public final class RestrictedAppealRunner extends Instrumentation {
     tap("pagination:page:2");await("return page two editor",()->ready()&&tag("pagination:page:2").isSelected());
     check(content().contains("第二页")&&tag("evidence-preview:0")!=null,"Page changes preserve the account-owned decision draft and image");
     fixture("hold-upload");tap("appeal-submit");await("upload held",()->fixture("state").getBoolean("uploadHeld"));
-    check(!tag("pagination:page:1").isEnabled()&&!tag("restricted-refresh").isEnabled(),"Upload locks page changes and refresh");fixture("release");
+    check(!tag("pagination:page:1").isEnabled(),"Upload locks page changes");fixture("release");
     await("association retry",()->ready()&&error().contains("关联模拟失败"));shot();
     check(tag("pagination:page:2").isSelected(),"Association failure stays on the current page");
     tap("appeal-submit");await("submitted twenty-first",()->fixture("state").getJSONArray("submitted").length()==1&&tag("restricted-open:"+decision)==null);
@@ -88,7 +88,7 @@ public final class RestrictedAppealRunner extends Instrumentation {
     JSONObject initial=done.getJSONArray("submits").getJSONObject(0).getJSONObject("body"),retry=done.getJSONArray("submits").getJSONObject(1).getJSONObject("body");
     check(initial.toString().equals(retry.toString())&&initial.getJSONArray("evidenceUrls").length()==1,"Retries retain request ID and owned image");
     check(tag("pagination:page:2").isSelected(),"Successful appeal refreshes page two");
-    fixture("shrink");tap("restricted-refresh");await("shrunk last page",()->tag("pagination:page:1")!=null&&tag("pagination:page:1").isSelected()&&tag("pagination:page:2")==null);
+    fixture("shrink");ui(a::redraw);await("shrunk last page",()->tag("pagination:page:1")!=null&&tag("pagination:page:1").isSelected()&&tag("pagination:page:2")==null);
     check(tag("restricted-decision:"+one)!=null,"Reduced total returns to the valid last page");
     fixture("actor?value=b");a.repo.restoreSession();ui(a::redraw);await("other restricted account",()->tag("pagination:page:1")!=null&&tag("pagination:page:1").isEnabled());
     check(tag("pagination:page:1").isSelected()&&tag("appeal-content")==null,"Other account gets its own page and collapsed editor state");

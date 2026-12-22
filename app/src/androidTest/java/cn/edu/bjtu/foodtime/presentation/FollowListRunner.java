@@ -27,8 +27,8 @@ public final class FollowListRunner extends Instrumentation {
   private View find(View v,String label){if(v instanceof TextView t&&label.contentEquals(t.getText())&&v.getVisibility()==View.VISIBLE)return v;if(v instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++){View found=find(g.getChildAt(i),label);if(found!=null)return found;}return null;}
   private View tag(String name){return a.content.findViewWithTag(name);}
   private void click(String name){ui(()->{View v=tag(name);if(v==null||!v.isEnabled())throw new AssertionError("Missing or disabled "+name);v.performClick();});}
-  private void loaded(){await(()->!a.isPageLoading()&&tag("follow-refresh")!=null);waitForIdleSync();}
-  private void ready(){await(()->!a.operationInFlight()&&tag("follow-refresh")!=null&&tag("follow-refresh").isEnabled());waitForIdleSync();}
+  private void loaded(){await(()->!a.isPageLoading()&&tag("follow-rows")!=null);waitForIdleSync();}
+  private void ready(){await(()->!a.operationInFlight()&&tag("followers-tab")!=null&&tag("followers-tab").isEnabled());waitForIdleSync();}
   private void dialog(String label){long end=SystemClock.uptimeMillis()+5000;while(SystemClock.uptimeMillis()<end){AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root!=null)for(var node:root.findAccessibilityNodeInfosByText(label))if(node.isClickable()&&label.contentEquals(node.getText())){node.performAction(AccessibilityNodeInfo.ACTION_CLICK);SystemClock.sleep(200);return;}SystemClock.sleep(70);}throw new AssertionError("Dialog action missing: "+label);}
   private void screenshot(String name)throws IOException{waitForIdleSync();SystemClock.sleep(350);try(var out=new FileOutputStream(new File(getTargetContext().getFilesDir(),name+".png"))){var bitmap=getUiAutomation().takeScreenshot();bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);bitmap.recycle();}}
   private void visit(boolean fans){ui(()->a.go(fans?"followers":"following",""));loaded();}
@@ -70,8 +70,7 @@ public final class FollowListRunner extends Instrumentation {
     check(real.currentUser().followingCount()==44&&!real.followers().items().get(0).followedByMe(),"Failed follow keeps count and flag");screenshot("follow-operation-error");
     click("follow-action:"+target);ready();check(real.currentUser().followingCount()==45,"Follow back updates own count");check(real.followers().items().get(0).followedByMe(),"Follow back shows mutual relation");check(real.followers().items().size()==125,"Follow back preserves loaded fans");
     click("follow-action:"+target);dialog("取消关注");ready();check(real.currentUser().followingCount()==44&&real.followers().items().size()==125,"Unfollow fan preserves fan membership");
-    var cached=real.followers();failNext.set("loadFollows");click("follow-refresh");await(()->tag("follow-refresh-error") instanceof TextView t&&!t.getText().toString().isEmpty());ready();check(real.followers()==cached,"Failed refresh retains old list");
-    click("follow-refresh");ready();check(real.followers().items().size()==20,"Explicit refresh starts from first page");
+    ui(()->a.replaceRoute("followers",""));loaded();check(real.followers().items().size()==20,"Reopening followers starts from first page");
     ui(a::back);await(()->!a.isPageLoading()&&find(a.content,"编辑资料")!=null);check(text(a.content).contains("关注 44"),"Profile uses updated server follow count");
     login("admin");check(real.followers().page()==0&&real.following().page()==0,"Account switch clears both private lists");visit(true);check(real.followers().total()==0&&text(a.content).contains("还没有粉丝"),"Admin can read empty fans list");
     login("superadmin");visit(false);check(real.following().total()==0&&text(a.content).contains("你还没有关注任何人"),"Superadmin can read empty following list");

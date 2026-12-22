@@ -25,7 +25,7 @@ final class NotificationSettingsScreen {
     permission.addView(Ui.text(a,"系统尚未允许通知，允许后才能收到系统提醒。",14,Design.MUTED));
     Ui.action(permission,"允许系统通知",false,()->a.requestNotificationPermission(()->refreshPermissionState(a)));
     page.addView(permission);Ui.gap(page,12);Ui.action(page,"系统通知设置",false,()->NotificationPermission.openSettings(a));Ui.gap(page,12);
-    refresh=Ui.button(a,"刷新设置",false,this::load);page.addView(refresh);
+    refresh=Ui.button(a,"重试",false,this::load);refresh.setVisibility(android.view.View.GONE);page.addView(refresh);
     error=Ui.text(a,"",14,Design.RED);Ui.observeError(error);page.addView(error);
     rows=Ui.col(a);page.addView(rows);refreshPermissionState(a);load();
   }
@@ -35,11 +35,11 @@ final class NotificationSettingsScreen {
   }
   private boolean current(){var user=activity.repo.currentUser();return page.isAttachedToWindow()&&user!=null&&actor.equals(user.id())&&activity.route().kind().equals("notification-settings");}
   private void load(){
-    long current=++ticket;error.setText("");rows.removeAllViews();rows.addView(Ui.text(activity,"正在读取…",14,Design.MUTED));
+    long current=++ticket;error.setText("");refresh.setVisibility(android.view.View.GONE);rows.removeAllViews();rows.addView(Ui.text(activity,"正在读取…",14,Design.MUTED));
     AtomicReference<NotificationPreferences> result=new AtomicReference<>();
     activity.read(key+":"+current,refresh,error,()->result.set(NotificationPreferenceMigration.prepare(activity,activity.repo,actor)),()->{
       if(current==ticket)render(result.get());
-    },()->{if(current==ticket)rows.removeAllViews();});
+    },()->{if(current==ticket){rows.removeAllViews();refresh.setVisibility(error.length()>0?android.view.View.VISIBLE:android.view.View.GONE);}});
   }
   private void render(NotificationPreferences preferences){
     rows.removeAllViews();refreshPermissionState(activity);

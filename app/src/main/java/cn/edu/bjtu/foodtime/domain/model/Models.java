@@ -404,9 +404,14 @@ public final class Models {
   public record FollowState(boolean followed, long followerCount) {}
 
   public record Notice(String id, String content, long publishedAt, boolean isUpdate,
-      long displayStartsAt, long displayEndsAt, long recalledAt, boolean enabled) {
+      long displayStartsAt, long displayEndsAt, long recalledAt, boolean enabled,
+      long popupRevision) {
+    public Notice(String id, String content, long publishedAt, boolean isUpdate,
+        long displayStartsAt, long displayEndsAt, long recalledAt, boolean enabled) {
+      this(id, content, publishedAt, isUpdate, displayStartsAt, displayEndsAt, recalledAt, enabled, 1L);
+    }
     public Notice(String id, String content, long publishedAt, boolean isUpdate) {
-      this(id, content, publishedAt, isUpdate, publishedAt, 0L, 0L, true);
+      this(id, content, publishedAt, isUpdate, publishedAt, 0L, 0L, true, 1L);
     }
     public Notice(String id,String content,long publishedAt){this(id,content,publishedAt,false);}
     /** Compatibility for older test fixtures only; production uses content. */

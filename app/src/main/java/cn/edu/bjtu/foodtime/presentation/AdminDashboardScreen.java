@@ -35,9 +35,8 @@ final class AdminDashboardScreen {
     LinearLayout meta=Ui.col(a);
     String updated=DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm",Locale.CHINA).withZone(ZoneId.of("Asia/Shanghai")).format(Instant.ofEpochMilli(data.generatedAt()));
     meta.addView(Ui.text(a,"更新于 "+updated+"（北京时间）",12,Design.MUTED));Ui.gap(meta,8);
-    TextView refresh=Ui.button(a,"刷新数据",false,()->{if(!a.isPageLoading())a.render();});
-    refresh.setTag("dashboard-refresh");refresh.setContentDescription("刷新数据");refresh.setMinHeight(Ui.dp(a,48));
-    meta.addView(refresh);page.addView(meta);Ui.gap(page,14);
+    TextView status=Ui.text(a,"数据更新中…",12,Design.MUTED);status.setTag("dashboard-updating");status.setVisibility(View.GONE);
+    meta.addView(status);page.addView(meta);Ui.gap(page,14);
     overview(a,page,data);Ui.gap(page,22);
     page.addView(Ui.title(a,"平台总览",22));Ui.gap(page,12);
     metricGrid(a,page,data);Ui.gap(page,22);
@@ -52,10 +51,12 @@ final class AdminDashboardScreen {
     boolean loading=a.isPageLoading();
     LinearLayout meta=Ui.col(a);
     meta.addView(Ui.text(a,loading?"正在汇总平台数据…":a.pageFailed()?"数据加载失败，请重试":"暂无完整统计快照",12,Design.MUTED));
-    Ui.gap(meta,8);
-    TextView refresh=Ui.button(a,loading?"加载中…":"刷新数据",false,()->{if(!a.isPageLoading())a.render();});
-    refresh.setTag("dashboard-refresh");refresh.setContentDescription("刷新数据");refresh.setMinHeight(Ui.dp(a,48));
-    refresh.setEnabled(!loading);meta.addView(refresh);page.addView(meta);Ui.gap(page,14);
+    if(!loading&&a.pageFailed()){
+      Ui.gap(meta,8);
+      TextView retry=Ui.button(a,"重试",false,()->{if(!a.isPageLoading())a.render();});
+      retry.setMinHeight(Ui.dp(a,48));meta.addView(retry);
+    }
+    page.addView(meta);Ui.gap(page,14);
     LinearLayout total=card(a,Design.ALT,16);
     total.addView(Ui.text(a,"总用户量",14,Design.INK));Ui.gap(total,6);
     TextView totalValue=Ui.title(a,"—",38);totalValue.setTextColor(Design.RED);total.addView(totalValue);Ui.gap(total,6);
@@ -174,8 +175,8 @@ final class AdminDashboardScreen {
   private static String format(long value){return String.format(Locale.CHINA,"%,d",value);}
   private static String percent(long value,long total){return total<=0?"0%":Math.round(value*100.0/total)+"%";}
   static void refreshing(LinearLayout page,boolean busy) {
-    if(page==null)return;View action=page.findViewWithTag("dashboard-refresh");
-    if(action instanceof TextView button){button.setEnabled(!busy);button.setText(busy?"刷新中…":"刷新数据");}
+    if(page==null)return;View indicator=page.findViewWithTag("dashboard-updating");
+    if(indicator!=null)indicator.setVisibility(busy?View.VISIBLE:View.GONE);
   }
 
   private static final class TrendChart extends View {

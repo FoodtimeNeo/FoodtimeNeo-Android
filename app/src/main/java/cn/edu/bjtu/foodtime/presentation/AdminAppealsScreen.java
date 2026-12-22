@@ -30,7 +30,7 @@ final class AdminAppealsScreen {
           if(!filter.equals(value)){filter=value;load(1);}
         }
       });
-      Ui.action(parent,"刷新申诉",false,() -> load(page));feedback=Ui.col(a);parent.addView(feedback);rows=Ui.col(a);parent.addView(rows);load(1);
+      feedback=Ui.col(a);parent.addView(feedback);rows=Ui.col(a);parent.addView(rows);load(1);
     }
     void load(int number) {
       long current=++ticket;String selected=filter;page=number;feedback.removeAllViews();
@@ -50,12 +50,14 @@ final class AdminAppealsScreen {
     }
   }
   private static final class Detail {
-    final MainActivity a;final LinearLayout body;final TextView error;final String id,actor,key="appeal-detail:"+UUID.randomUUID();
+    final MainActivity a;final LinearLayout body;final TextView error,reload;final String id,actor,key="appeal-detail:"+UUID.randomUUID();
     Appeal item;long ticket;
     Detail(MainActivity a,LinearLayout parent,String id) {
       this.a=a;this.id=id;actor=a.repo.currentUser().id();
-      Ui.action(parent,"刷新详情",false,this::load);
-      error=Ui.text(a,"",14,Design.RED);Ui.observeError(error);parent.addView(error);body=Ui.col(a);parent.addView(body);load();
+      error=Ui.text(a,"",14,Design.RED);Ui.observeError(error);parent.addView(error);
+      reload=Ui.button(a,"重新读取详情",false,this::load);reload.setVisibility(View.GONE);
+      error.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int af){}public void onTextChanged(CharSequence s,int st,int b,int c){reload.setVisibility(s.length()>0?View.VISIBLE:View.GONE);}public void afterTextChanged(android.text.Editable e){}});
+      parent.addView(reload);body=Ui.col(a);parent.addView(body);load();
     }
     void load(){
       long current=++ticket;

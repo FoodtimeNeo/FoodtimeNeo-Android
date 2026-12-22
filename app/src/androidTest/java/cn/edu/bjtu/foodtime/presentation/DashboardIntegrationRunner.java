@@ -21,7 +21,7 @@ public final class DashboardIntegrationRunner extends Instrumentation {
   private String text(View view){StringBuilder value=new StringBuilder();if(view instanceof TextView label)value.append(label.getText()).append('\n');if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++)value.append(text(group.getChildAt(i)));return value.toString();}
   private void ui(Runnable action){AtomicReference<Throwable> failure=new AtomicReference<>();runOnMainSync(()->{try{action.run();}catch(Throwable error){failure.set(error);}});if(failure.get()!=null)throw new AssertionError(failure.get());}
   private TextView label(MainActivity a,String tag){View view=a.content.findViewWithTag(tag);if(!(view instanceof TextView))throw new AssertionError("Missing label "+tag);return (TextView)view;}
-  private void ready(MainActivity a){long end=SystemClock.uptimeMillis()+20000;while(SystemClock.uptimeMillis()<end){AtomicReference<Boolean> done=new AtomicReference<>(false);ui(()->done.set(!a.isPageLoading()&&a.content.findViewWithTag("dashboard-refresh")!=null));if(done.get())return;SystemClock.sleep(100);}throw new AssertionError("Dashboard did not finish loading");}
+  private void ready(MainActivity a){long end=SystemClock.uptimeMillis()+20000;while(SystemClock.uptimeMillis()<end){AtomicReference<Boolean> done=new AtomicReference<>(false);ui(()->done.set(!a.isPageLoading()&&a.content.findViewWithTag("dashboard-total-users")!=null));if(done.get())return;SystemClock.sleep(100);}throw new AssertionError("Dashboard did not finish loading");}
   private static String format(long value){return String.format(Locale.CHINA,"%,d",value);}
   private void summary(MainActivity a,AdminDashboard snapshot){
     String[] keys={"users","reviews","replies","posts"};int[] periods={1,7,30};
@@ -85,7 +85,7 @@ public final class DashboardIntegrationRunner extends Instrumentation {
         label(a,"dashboard-metric-tab-0").performClick();
       });
       screenshot(a,null,"dashboard-top");screenshot(a,"dashboard-range-30","dashboard-trend");screenshot(a,"dashboard-summary","dashboard-summary");
-      SystemClock.sleep(100);ui(()->label(a,"dashboard-refresh").performClick());ready(a);
+      SystemClock.sleep(100);ui(()->a.render());ready(a);
       check(repository.adminDashboard().generatedAt()>snapshot.generatedAt(),"Refresh did not reach Backend");
       ui(()->{check(label(a,"dashboard-range-title").getText().toString().equals("近 30 日趋势"),"Refresh lost range");check(label(a,"dashboard-metric-tab-0").isSelected(),"Refresh lost metric");summary(a,repository.adminDashboard());});
       for(String role:new String[]{"admin","user"}) {

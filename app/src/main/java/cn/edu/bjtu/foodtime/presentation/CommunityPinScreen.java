@@ -17,16 +17,16 @@ final class CommunityPinScreen {
     this.a=a;this.route=route;owner=a.repo.currentUser().id()+":"+a.repo.currentUser().role();
     a.heading(page,"社区手账","置顶管理","最多保留3条，按列表顺序展示。待审核或被拒时保留名额，审核通过后恢复；删除或下架会取消置顶。");
     error=Ui.text(a,"",14,Design.RED);Ui.observeError(error);page.addView(error);
-    refresh=Ui.button(a,"刷新置顶列表",false,this::load);refresh.setTag("community-pins-refresh");page.addView(refresh);controls.add(refresh);
+    refresh=Ui.button(a,"重新读取",false,this::load);refresh.setTag("community-pins-refresh");refresh.setVisibility(View.GONE);page.addView(refresh);controls.add(refresh);
     rows=Ui.col(a);page.addView(rows);
-    error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){}public void afterTextChanged(Editable text){if(text.length()>0&&current()){busy=false;loading=false;paint();}}});
+    error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){}public void afterTextChanged(Editable text){refresh.setVisibility(text.length()>0?View.VISIBLE:View.GONE);if(text.length()>0&&current()){busy=false;loading=false;paint();}}});
     page.post(this::load);
   }
   static boolean allowed(MainActivity a){return a.repo.currentUser()!=null&&a.repo.capabilities().can("community.pin.manage");}
   static void show(MainActivity a,LinearLayout page,MainActivity.Route route){if(!allowed(a))throw new IllegalStateException("无权管理置顶");new CommunityPinScreen(a,page,route);}
   private boolean current(){var user=a.repo.currentUser();return rows.isAttachedToWindow()&&a.route().equals(route)&&user!=null&&owner.equals(user.id()+":"+user.role())&&allowed(a);}
   private void disable(){for(var control:controls)control.setEnabled(false);}
-  private void load(){if(busy||loading||!current())return;loading=true;disable();var result=new AtomicReference<CommunityPins.Snapshot>();a.read("community-pins:"+UUID.randomUUID(),refresh,error,()->result.set(a.repo.managedPins()),()->{if(current()){loading=false;data=result.get();paint();}},()->{if(current()){loading=false;paint();}});}
+  private void load(){if(busy||loading||!current())return;loading=true;disable();var result=new AtomicReference<CommunityPins.Snapshot>();a.read("community-pins:"+UUID.randomUUID(),refresh,error,()->result.set(a.repo.managedPins()),()->{if(current()){loading=false;refresh.setVisibility(View.GONE);data=result.get();paint();}},()->{if(current()){loading=false;paint();}});}
   private void change(View button,Supplier<CommunityPins.Snapshot> work){if(busy||loading||!current()||data==null)return;busy=true;disable();var result=new AtomicReference<CommunityPins.Snapshot>();a.request(button,error,()->{if(a.repo.currentUser()==null||!owner.equals(a.repo.currentUser().id()+":"+a.repo.currentUser().role()))throw new IllegalStateException("账号已变化，请重新打开置顶管理");result.set(work.get());},()->{if(current()){busy=false;data=result.get();a.requireFreshContent("community","");paint();a.message("置顶列表已更新");}});}
   private void move(View button,int index,int offset){var ids=new ArrayList<String>();for(var row:data.items())ids.add(row.id());Collections.swap(ids,index,index+offset);long revision=data.revision();change(button,()->a.repo.reorderPins(ids,revision));}
   private void paint(){rows.removeAllViews();controls.clear();controls.add(refresh);refresh.setEnabled(!busy&&!loading);if(data==null)return;
