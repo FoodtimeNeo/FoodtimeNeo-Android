@@ -34,10 +34,10 @@ final class AppealOnlyScreen {
     status = Ui.text(activity, "正在加载…", 14, Design.MUTED);
     error = Ui.text(activity, "", 14, Design.RED);
     Ui.observeError(error);
-    refresh=Ui.button(activity,"刷新本页",false,()->load(attempted));refresh.setTag("restricted-refresh");
+    refresh=Ui.button(activity,"重试",false,()->load(attempted));refresh.setTag("restricted-refresh");refresh.setVisibility(View.GONE);
     logout=Ui.button(activity,"退出登录",false,activity::logout);
     pagination=new NumberedPagination(activity,value->{if(!loading&&!busy)load(value);});
-    error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){}public void afterTextChanged(Editable value){if(value.length()>0)refresh.setText("重试第 "+attempted+" 页");}});
+    error.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){}public void afterTextChanged(Editable value){refresh.setVisibility(value.length()>0?View.VISIBLE:View.GONE);if(value.length()>0)refresh.setText("重试第 "+attempted+" 页");}});
   }
 
   static void show(MainActivity activity, LinearLayout page) {
@@ -75,7 +75,7 @@ final class AppealOnlyScreen {
           var next=result.get();int last=(int)Math.min(Integer.MAX_VALUE,Math.max(1,(next.total()-1)/next.size()+1));
           if(next.items().isEmpty()&&requested>last){load(last);return;}
           data=next;number=next.page();activity.drafts.putInt(scope+":page",number);paint();
-        }, () -> {if(current()&&ticket==attempt){loading=false;status.setText(data==null?"":summary());refresh.setText("刷新本页");controls();}});
+        }, () -> {if(current()&&ticket==attempt){loading=false;status.setText(data==null?"":summary());controls();}});
   }
   private String summary(){return data.items().isEmpty()?"当前没有可查看的处理决定。":"共 "+data.total()+" 条 · 第 "+number+" / "+Math.max(1,(data.total()-1)/data.size()+1)+" 页";}
   private void paint(){rows.removeAllViews();status.setText(summary());for(var item:data.items())card(item);controls();}

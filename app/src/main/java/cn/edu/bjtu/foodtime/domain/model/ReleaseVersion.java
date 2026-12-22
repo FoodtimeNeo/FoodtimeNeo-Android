@@ -9,5 +9,11 @@ public final class ReleaseVersion {
   public static boolean forced(Models.AppRelease release,int installedCode) {
     return !testing(release.versionName())&&release.minVersionCode()>installedCode;
   }
+  /** Normalizes escaped newline literals from release env config into readable user-facing lines. */
+  public static String formatNotes(String raw) {
+    if (raw == null || raw.isBlank()) return "建议更新到最新版本，获得最新功能与修复。";
+    String normalized = raw.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n").trim();
+    return normalized.isEmpty() ? "建议更新到最新版本，获得最新功能与修复。" : normalized;
+  }
   private ReleaseVersion(){}
 }

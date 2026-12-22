@@ -22,7 +22,8 @@ final class DishReviewSection {
     error=Ui.text(a,"",14,Design.RED);error.setVisibility(View.GONE);Ui.observeError(error);
     error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);parent.addView(error);
     ReviewActionRow actions=new ReviewActionRow(a);parent.addView(actions);
-    refresh=ReviewActions.button(a,"刷新评论",() -> load(false));actions.addView(refresh);
+    refresh=ReviewActions.button(a,"重试",() -> load(false));actions.addView(refresh);
+    refresh.setVisibility(View.GONE);
     more=ReviewActions.button(a,"加载更多评论",() -> load(true));actions.addView(more);
     more.setVisibility(View.GONE);
   }
@@ -39,7 +40,7 @@ final class DishReviewSection {
   private void load(boolean append) {
     if(loading) return;
     if(a.operationInFlight()) {a.message("正在提交，请稍候");return;}
-    loading=true;refresh.setEnabled(false);more.setEnabled(false);
+    loading=true;error.setText("");refresh.setVisibility(View.GONE);refresh.setEnabled(false);more.setEnabled(false);
     status.setText("正在加载评论…");
     if(!append) {
       disable(list);
@@ -49,6 +50,7 @@ final class DishReviewSection {
         () -> {if(append) a.repo.loadMoreDishReviews(dish);else a.repo.loadDishReviews(dish);},
         () -> {paint(!append);if(!append) refreshed.run();},
         () -> {loading=false;disabled.forEach(View::setEnabled);disabled.clear();
+          refresh.setVisibility(error.length()>0?View.VISIBLE:View.GONE);
           refresh.setEnabled(true);more.setEnabled(true);
           if(shown.isEmpty())list.removeAllViews();
           if(shown.isEmpty()&&list.getChildCount()==0)status.setText("");

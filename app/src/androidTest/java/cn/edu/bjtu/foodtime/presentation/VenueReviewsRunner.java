@@ -201,13 +201,13 @@ public final class VenueReviewsRunner extends Instrumentation {
           moderator.venue("hall", HALL).privateSubmission() == null,
           "Other account cannot obtain pending body");
       screenshot("venue-native-pending");
-      click("刷新点评");
+      ui(activity::redraw);
       await(() -> !activity.isPageLoading() && find(activity.root, content) != null);
       check(
           activity.repo.venue("hall", HALL).privateSubmission() != null,
           "Refresh restores pending from Backend");
       moderate(moderator, submission);
-      click("刷新点评");
+      ui(activity::redraw);
       await(
           () ->
               activity.repo.venue("hall", HALL).privateSubmission() == null
@@ -232,7 +232,7 @@ public final class VenueReviewsRunner extends Instrumentation {
           moderator.venueReplies(root, false).total() == 0,
           "Pending reply absent for another user");
       moderate(moderator, reply.id());
-      click("刷新回复");
+      ui(activity::redraw);
       await(
           () ->
               activity.repo.venueReplies(root, true).items().isEmpty()

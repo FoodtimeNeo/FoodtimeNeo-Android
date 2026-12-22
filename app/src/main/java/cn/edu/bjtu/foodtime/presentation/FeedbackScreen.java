@@ -44,7 +44,7 @@ final class FeedbackScreen {
       for(boolean archive:new boolean[]{false,true}){
         TextView tab=Ui.button(a,archive?"已完成":"未完成",false,()->selectArchive(archive));tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));controls.add(tab);
       }
-      page.addView(tabs);refresh=Ui.button(a,"刷新记录",false,()->load(current==null?1:current.page()));page.addView(refresh);
+      page.addView(tabs);refresh=Ui.button(a,"重试",false,()->load(current==null?1:current.page()));refresh.setVisibility(View.GONE);page.addView(refresh);
       error=error(a,page);status=Ui.text(a,"",14,Design.MUTED);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);page.addView(status);
       rows=Ui.col(a);page.addView(rows);paging=Ui.col(a);page.addView(paging);
       page.post(()->{if(page.isAttachedToWindow())load(1);});
@@ -65,11 +65,11 @@ final class FeedbackScreen {
     void busy(boolean value){busy=value;refresh.setEnabled(!value);for(TextView control:controls)control.setEnabled(!value);}
     void selectArchive(boolean archive){if(!busy&&!a.operationInFlight()){archived=archive;current=null;rows.removeAllViews();paging.removeAllViews();load(1);}}
     void load(int number){
-      if(busy||a.operationInFlight())return;busy(true);status.setText("加载中…");AtomicReference<Page> result=new AtomicReference<>();
+      if(busy||a.operationInFlight())return;busy(true);error.setText("");refresh.setVisibility(View.GONE);status.setText("加载中…");AtomicReference<Page> result=new AtomicReference<>();
       a.read(key,refresh,error,()->result.set(a.repo.feedback(admin,archived,number)),()->{
         Page next=result.get();if(next.items().isEmpty()&&number>1){load(Math.max(1,(int)((next.total()+19)/20)));return;}
         current=next;paint();
-      },()->{busy(false);status.setText(current==null?"":(archived?"已完成":"未完成")+" · "+current.total()+" 条");});
+      },()->{busy(false);refresh.setVisibility(error.length()>0?View.VISIBLE:View.GONE);status.setText(current==null?"":(archived?"已完成":"未完成")+" · "+current.total()+" 条");});
     }
     void paint(){
       rows.removeAllViews();paging.removeAllViews();while(controls.size()>2)controls.remove(controls.size()-1);
@@ -89,18 +89,18 @@ final class FeedbackScreen {
   }
   private static final class DetailScreen {
     final MainActivity a;final boolean admin;final String id,key="feedback-detail:"+UUID.randomUUID();
-    final LinearLayout body,history;final TextView error,retry,replyError;
+    final LinearLayout body,history;final TextView error,retry,replyError,replyRetry;
     boolean detailLoading,replyLoading;
     DetailScreen(MainActivity a,LinearLayout page,boolean admin,String id){
       this.a=a;this.admin=admin;this.id=id;a.heading(page,"","反馈详情","");error=error(a,page);
-      retry=Ui.button(a,"刷新详情",false,this::load);page.addView(retry);body=Ui.col(a);page.addView(body);
-      page.addView(Ui.title(a,"回复历史",20));replyError=error(a,page);Ui.action(page,"刷新回复",false,()->replies(1));history=Ui.col(a);page.addView(history);
+      retry=Ui.button(a,"重试",false,this::load);retry.setVisibility(View.GONE);page.addView(retry);body=Ui.col(a);page.addView(body);
+      page.addView(Ui.title(a,"回复历史",20));replyError=error(a,page);replyRetry=Ui.button(a,"重试回复",false,()->replies(1));replyRetry.setVisibility(View.GONE);page.addView(replyRetry);history=Ui.col(a);page.addView(history);
       page.post(()->{if(page.isAttachedToWindow())load();});
     }
     void load(){
-      if(detailLoading)return;detailLoading=true;
+      if(detailLoading)return;detailLoading=true;error.setText("");retry.setVisibility(View.GONE);
       AtomicReference<Feedback> result=new AtomicReference<>();
-      a.read(key,retry,error,()->result.set(a.repo.feedbackDetail(id,admin)),()->{paint(result.get());replies(1);},()->detailLoading=false);
+      a.read(key,retry,error,()->result.set(a.repo.feedbackDetail(id,admin)),()->{paint(result.get());replies(1);},()->{detailLoading=false;retry.setVisibility(error.length()>0?View.VISIBLE:View.GONE);});
     }
     void paint(Feedback row){
       body.removeAllViews();body.addView(Ui.title(a,FeedbackModels.typeLabel(row.type())+" · "+FeedbackModels.statusLabel(row.status()),20));
@@ -117,14 +117,14 @@ final class FeedbackScreen {
       });
     }
     void replies(int number){
-      if(replyLoading)return;replyLoading=true;
+      if(replyLoading)return;replyLoading=true;replyError.setText("");replyRetry.setVisibility(View.GONE);
       AtomicReference<ReplyPage> result=new AtomicReference<>();
-      a.read(key+":replies",null,replyError,()->result.set(a.repo.feedbackReplies(id,admin,number)),()->{
+      a.read(key+":replies",replyRetry,replyError,()->result.set(a.repo.feedbackReplies(id,admin,number)),()->{
         history.removeAllViews();ReplyPage page=result.get();if(page.items().isEmpty())Ui.empty(history,"暂无管理员回复","");
         for(Reply row:page.items()){LinearLayout card=Ui.card(history);card.addView(Ui.text(a,time(row.createdAt()),12,Design.MUTED));TextView text=Ui.text(a,row.content(),15,Design.INK);text.setTextIsSelectable(true);card.addView(text);}
         if(page.page()>1)Ui.action(history,"上一页回复",false,()->replies(page.page()-1));
         if(page.hasMore())Ui.action(history,"下一页回复",false,()->replies(page.page()+1));
-      },()->replyLoading=false);
+      },()->{replyLoading=false;replyRetry.setVisibility(replyError.length()>0?View.VISIBLE:View.GONE);});
     }
   }
   private FeedbackScreen(){}

@@ -37,7 +37,7 @@ final class ReportsScreen {
     decidedTab=Ui.button(a,"已处理",false,() -> switchMode(true));
     var first=new LinearLayout.LayoutParams(0,-2,1);first.rightMargin=Ui.dp(a,12);
     tabs.addView(pendingTab,first);tabs.addView(decidedTab,new LinearLayout.LayoutParams(0,-2,1));page.addView(tabs);
-    Ui.gap(page,12);refresh=Ui.button(a,"刷新记录",false,this::load);page.addView(refresh);
+    Ui.gap(page,12);refresh=Ui.button(a,"重试",false,this::load);refresh.setVisibility(android.view.View.GONE);page.addView(refresh);
     feedback=Ui.col(a);page.addView(feedback);rows=Ui.col(a);page.addView(rows);
     page.post(() -> {if(page.isAttachedToWindow())load();});
   }
@@ -50,7 +50,7 @@ final class ReportsScreen {
     pendingTab.setBackground(Ui.ripple(activity,completed?Design.PAPER:Design.RED,Design.INK,16));
     decidedTab.setTextColor(completed?Design.ON_RED:Design.INK);
     decidedTab.setBackground(Ui.ripple(activity,completed?Design.RED:Design.PAPER,Design.INK,16));
-    refresh.setEnabled(false);feedback.removeAllViews();
+    refresh.setEnabled(false);refresh.setVisibility(android.view.View.GONE);feedback.removeAllViews();
     TextView status=Ui.text(activity,"正在读取…",13,Design.MUTED),error=Ui.text(activity,"",14,Design.RED);
     Ui.observeError(error);feedback.addView(status);feedback.addView(error);
     AtomicReference<ReportPage> pending=new AtomicReference<>();AtomicReference<Page<Decision>> decisions=new AtomicReference<>();
@@ -66,7 +66,7 @@ final class ReportsScreen {
         ReportPage data=pending.get();status.setText("共 "+data.total()+" 条待处理举报");
         for(ReportRow row:data.items())pending(row,data);paging(number,data.hasMore(),false);
       }
-    },() -> {if(current==ticket){refresh.setEnabled(true);status.setText("");}});
+    },() -> {if(current==ticket){refresh.setEnabled(true);refresh.setVisibility(error.length()>0?android.view.View.VISIBLE:android.view.View.GONE);status.setText("");}});
   }
   private void paging(int number,boolean more,boolean completed) {
     Ui.gap(rows,12);

@@ -17,4 +17,9 @@ public class ReleaseVersionTest {
     assertTrue(ReleaseVersion.forced(new Models.AppRelease(24,"2.0.0","https://example.test/app.apk","",24),23));
     assertFalse(ReleaseVersion.forced(new Models.AppRelease(24,"2.0.0","https://example.test/app.apk","",0),23));
   }
+  @Test public void formatNotesTurnsEscapedNewlinesIntoCleanUserLines(){
+    assertEquals("改善了私信体验。\n添加了投票功能。",
+        ReleaseVersion.formatNotes("改善了私信体验。\\n添加了投票功能。"));
+    assertEquals("建议更新到最新版本，获得最新功能与修复。",ReleaseVersion.formatNotes("   "));
+  }
 }

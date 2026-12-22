@@ -51,9 +51,13 @@ final class LoginNoticeController {
     if (serverTimeMs > 0L) clockOffsetMs = serverTimeMs - System.currentTimeMillis();
   }
 
+  private static String deliveryKey(Notice item) {
+    return item == null ? "" : item.id() + ":" + Math.max(1L, item.popupRevision());
+  }
+
   private boolean eligible(Notice item) {
     if (item == null || item.id().isBlank() || item.content().isBlank()) return false;
-    if (delivered.contains(item.id()) || recalled.contains(item.id())) return false;
+    if (delivered.contains(deliveryKey(item)) || recalled.contains(item.id())) return false;
     long now = serverNowMs();
     if (item.recalledAt() > 0L && now >= item.recalledAt()) {
       recalled.add(item.id());
@@ -139,6 +143,13 @@ final class LoginNoticeController {
         pending = notice;
         scheduleExpiry(notice);
         changed();
+      } else if (pending.id().equals(notice.id()) && notice.popupRevision() > pending.popupRevision()) {
+        queued.remove(notice.id());
+        pending = notice;
+        dontShowAgain = false;
+        error = "";
+        scheduleExpiry(notice);
+        changed();
       } else if (!pending.id().equals(notice.id())) {
         queued.put(notice.id(), notice);
         remaining = true;
@@ -221,7 +232,7 @@ final class LoginNoticeController {
   }
 
   private void advance() {
-    if (pending != null) delivered.add(pending.id());
+    if (pending != null) delivered.add(deliveryKey(pending));
     pending = null;
     error = "";
     dontShowAgain = false;

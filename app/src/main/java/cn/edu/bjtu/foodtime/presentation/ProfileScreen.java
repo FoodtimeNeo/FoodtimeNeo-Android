@@ -250,24 +250,6 @@ final class ProfileScreen {
     header.setGravity(Gravity.CENTER_VERTICAL);
     header.addView(Ui.title(a, "我的", 28), new LinearLayout.LayoutParams(0, -2, 1));
 
-    TextView refreshBtn = Ui.button(a, "刷新", false, () -> {
-      loadProfileStatsAsync(a, page, true);
-      TextView cs = page.findViewWithTag("profile-cache-size");
-      if (cs != null) {
-        long[] usage = {0};
-        a.read("local-cache-size", null, null,
-            () -> usage[0] = a.repo.totalLocalCacheBytes(),
-            () -> cs.setText(cn.edu.bjtu.foodtime.domain.model.StorageFormats.formatBytes(usage[0])),
-            () -> {});
-      }
-      a.message("正在同步最新数据");
-    });
-    refreshBtn.setTextSize(12);
-    refreshBtn.setMinHeight(Ui.dp(a, 32));
-    refreshBtn.setPadding(Ui.dp(a, 12), Ui.dp(a, 2), Ui.dp(a, 12), Ui.dp(a, 2));
-    refreshBtn.setTag("profile-refresh-counts");
-    header.addView(refreshBtn, new LinearLayout.LayoutParams(-2, -2));
-
     FrameLayout inbox = new FrameLayout(a);
     inbox.setClickable(true);
     inbox.setFocusable(true);
